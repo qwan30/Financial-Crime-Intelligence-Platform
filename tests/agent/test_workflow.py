@@ -114,10 +114,7 @@ def setup_test_environment(
     )
     controller = BudgetController(settings=settings)
 
-    if mock_handler is not None:
-        client = httpx.Client(transport=httpx.MockTransport(mock_handler))
-    else:
-        client = None
+    client = httpx.Client(transport=httpx.MockTransport(mock_handler)) if mock_handler else None
 
     provider = GuardedDeepSeekProvider(
         settings=settings,
@@ -136,13 +133,7 @@ def setup_test_environment(
     return workflow, case_service, evidence_store, graph_repo, controller
 
 
-# =========================================================================
-# 7-Row Failure-to-Status Transition Matrix Tests
-# =========================================================================
-
-
 def test_transition_matrix_row1_zero_evidence() -> None:
-    # Row 1: Zero evidence in case -> INSUFFICIENT_EVIDENCE
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     case = create_sample_case("case-empty-evidence", evidence_ids=(), trace_edge_ids=())
@@ -172,7 +163,6 @@ def test_transition_matrix_row1_zero_evidence() -> None:
 
 
 def test_transition_matrix_row2_llm_off_mode() -> None:
-    # Row 2: LLM_OFF / api_key is None -> AI_UNAVAILABLE
     workflow, _, _, _, _ = setup_test_environment(api_key=None)
 
     hypothesis = workflow.run("case-test-01")
@@ -183,7 +173,6 @@ def test_transition_matrix_row2_llm_off_mode() -> None:
 
 
 def test_transition_matrix_row3_budget_cap_exceeded() -> None:
-    # Row 3: Budget cap exceeded -> AI_UNAVAILABLE
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code=200, json={})
 
@@ -192,7 +181,6 @@ def test_transition_matrix_row3_budget_cap_exceeded() -> None:
         mock_handler=handler,
     )
 
-    # Exhaust budget for case-test-01
     controller.reserve("case-test-01", "Previous reservation")
 
     hypothesis = workflow.run("case-test-01")
@@ -202,7 +190,6 @@ def test_transition_matrix_row3_budget_cap_exceeded() -> None:
 
 
 def test_transition_matrix_row4_provider_transport_failure() -> None:
-    # Row 4: Provider transport/timeout failure -> AI_UNAVAILABLE
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("Network timed out", request=request)
 
@@ -215,7 +202,6 @@ def test_transition_matrix_row4_provider_transport_failure() -> None:
 
 
 def test_transition_matrix_row5_malformed_json_or_invalid_schema() -> None:
-    # Row 5: Malformed JSON or schema parse error -> AI_INVALID_OUTPUT
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             status_code=200,
@@ -234,7 +220,6 @@ def test_transition_matrix_row5_malformed_json_or_invalid_schema() -> None:
 
 
 def test_transition_matrix_row6_unauthorized_citation() -> None:
-    # Row 6: Claim cites unauthorized evidence (not in case.evidence_ids) -> AI_INVALID_OUTPUT
     raw_ai_output = {
         "summary": "Suspected layering across unknown accounts.",
         "claims": [
@@ -254,7 +239,6 @@ def test_transition_matrix_row6_unauthorized_citation() -> None:
             },
         )
 
-    # case-test-01 only has ("ev:001", "ev:002")
     workflow, _, _, _, _ = setup_test_environment(mock_handler=handler)
 
     hypothesis = workflow.run("case-test-01")
@@ -264,7 +248,6 @@ def test_transition_matrix_row6_unauthorized_citation() -> None:
 
 
 def test_transition_matrix_row7_all_claims_valid_success() -> None:
-    # Row 7: All claims have valid citations in case.evidence_ids -> HYPOTHESIS_GENERATED
     raw_ai_output = {
         "summary": "Coordinated fund movement matching classic structuring and layering pattern.",
         "claims": [
@@ -304,7 +287,6 @@ def test_transition_matrix_row7_all_claims_valid_success() -> None:
 
 
 def test_workflow_persistence_invariants() -> None:
-    # Invariant: AI hypotheses are strictly read-only and NEVER written to EvidenceStore or CaseService
     raw_ai_output = {
         "summary": "Hypothesis generated.",
         "claims": [
@@ -325,22 +307,17 @@ def test_workflow_persistence_invariants() -> None:
         )
 
     workflow, case_service, evidence_store, _, _ = setup_test_environment(mock_handler=handler)
-
-    # Initial evidence store count
     initial_store_items = len(evidence_store._items)
 
     hypothesis = workflow.run("case-test-01")
     assert hypothesis.status == HypothesisStatus.HYPOTHESIS_GENERATED
-
-    # Evidence store items must not have changed
     assert len(evidence_store._items) == initial_store_items
 
-    # Case snapshot disposition / attributes must not have changed
     case = case_service.get("case-test-01")
     assert case.evidence_ids == ("ev:001", "ev:002")
 
 
-def test_workflow_pinned_evidence_prompt_and_citations() -> None:
+def test_workflow_pinned_evidence_and_trace_prompt_and_citations() -> None:
     recorded_prompts: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -380,3 +357,5 @@ def test_workflow_pinned_evidence_prompt_and_citations() -> None:
     assert "Pinned transaction evidence IDs: ev:001" in prompt_text
     assert "Pinning is analyst attention, not proof of suspiciousness." in prompt_text
     assert "Do not assign risk scores, classifications, or dispositions." in prompt_text
+    assert "Fund Trace Topology (nodes=2, edges=1, hops=1, truncated=False):" in prompt_text
+    assert "- edge:001: account:seed:001 -> account:dest:002" in prompt_text

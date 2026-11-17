@@ -37,7 +37,6 @@ def test_deepseek_provider_budget_exceeded_propagates() -> None:
     controller = BudgetController(settings=settings)
     provider = GuardedDeepSeekProvider(settings=settings, budget_controller=controller)
 
-    # Exhaust budget
     controller.reserve("case-budget-exceeded", "First prompt")
 
     with pytest.raises(BudgetExceededError):
@@ -48,7 +47,6 @@ def test_deepseek_provider_transport_error_reconciles_conservative_cost() -> Non
     settings = DeepSeekSettings(api_key=SecretStr("sk-test-key"))
     controller = BudgetController(settings=settings)
 
-    # Mock transport that raises ConnectTimeout
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("Connection timed out", request=request)
 
@@ -62,7 +60,6 @@ def test_deepseek_provider_transport_error_reconciles_conservative_cost() -> Non
     with pytest.raises(AIProviderError, match="request failed or timed out"):
         provider.generate_hypothesis(case_id="case-timeout", prompt="Analyze case")
 
-    # Verify attempt was reconciled conservatively
     attempts = list(controller._attempts.values())
     assert len(attempts) == 1
     attempt = attempts[0]
@@ -133,7 +130,6 @@ def test_deepseek_provider_invalid_schema_raises_invalid_output_error() -> None:
     settings = DeepSeekSettings(api_key=SecretStr("sk-test-key"))
     controller = BudgetController(settings=settings)
 
-    # Valid JSON but missing required "claims" field
     bad_schema_json = json.dumps({"summary": "Incomplete summary without claims"})
     mock_resp = {
         "choices": [
@@ -215,3 +211,52 @@ def test_deepseek_provider_happy_path_success() -> None:
     assert attempt.status == AttemptStatus.RECONCILED
     assert attempt.actual_input == 250
     assert attempt.actual_output == 180
+
+
+def test_deepseek_provider_closes_fallback_client_on_success_and_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = DeepSeekSettings(api_key=SecretStr("sk-test-key"))
+    controller = BudgetController(settings=settings)
+    closed_events: list[str] = []
+    should_fail = False
+
+    valid_payload = {
+        "summary": "Fallback client lifecycle verified.",
+        "claims": [{"claim_text": "Claim text.", "cited_evidence_ids": ["ev:001"]}],
+    }
+
+    class TrackingClient(httpx.Client):
+        def __init__(self) -> None:
+            def handler(request: httpx.Request) -> httpx.Response:
+                if should_fail:
+                    raise httpx.ConnectTimeout("Timeout", request=request)
+                return httpx.Response(
+                    status_code=200,
+                    json={
+                        "choices": [{"message": {"content": json.dumps(valid_payload)}}],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                    },
+                )
+
+            super().__init__(transport=httpx.MockTransport(handler))
+
+        def close(self) -> None:
+            closed_events.append("closed")
+            super().close()
+
+    monkeypatch.setattr(httpx, "Client", TrackingClient)
+    provider = GuardedDeepSeekProvider(
+        settings=settings,
+        budget_controller=controller,
+        client=None,
+    )
+
+    res = provider.generate_hypothesis(case_id="case-fallback-ok", prompt="Analyze case")
+    assert res.summary == "Fallback client lifecycle verified."
+    assert len(closed_events) == 1
+
+    should_fail = True
+    with pytest.raises(AIProviderError):
+        provider.generate_hypothesis(case_id="case-fallback-err", prompt="Analyze case")
+    assert len(closed_events) == 2

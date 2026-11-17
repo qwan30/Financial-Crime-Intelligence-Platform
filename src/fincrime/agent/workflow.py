@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -14,6 +16,7 @@ from fincrime.agent.settings import BudgetExceededError, DeepSeekSettings
 from fincrime.agent.tools import (
     GraphRepository,
     ReferentialIntegrityError,
+    TraceGraphResult,
     get_fund_trace,
     get_mitigating_evidence,
     get_supporting_evidence,
@@ -71,6 +74,7 @@ def construct_investigator_prompt(
     evidence: list[EvidenceItem],
     *,
     pinned_evidence_ids: tuple[str, ...] = (),
+    trace: TraceGraphResult | None = None,
 ) -> str:
     evidence_lines = [
         f"- [{e.evidence_id}] ({e.polarity.value}): {e.payload_summary}" for e in evidence
@@ -88,6 +92,16 @@ def construct_investigator_prompt(
     if pinned_evidence_ids:
         parts.append(pinned_line)
     parts.append(policy_line)
+    if trace is not None and trace.edges:
+        trace_lines = [
+            f"- {edge.edge_id}: {edge.source} -> {edge.target} "
+            f"(amount={edge.flow_amount}, confidence={edge.identity_confidence})"
+            for edge in trace.edges
+        ]
+        parts.append(
+            f"Fund Trace Topology (nodes={len(trace.nodes)}, edges={len(trace.edges)}, "
+            f"hops={trace.total_hops}, truncated={trace.is_truncated}):\n" + "\n".join(trace_lines)
+        )
     parts.append("Evidence Items:\n" + "\n".join(evidence_lines))
     parts.append("Generate JSON matching RawHypothesisOutput.")
     return "\n".join(parts)
@@ -104,7 +118,6 @@ def investigate_case_workflow(
     case_snapshot: CaseSnapshot | None = None,
     pinned_evidence_ids: tuple[str, ...] = (),
 ) -> InvestigationHypothesis:
-    # 1. Load trusted case
     case = case_snapshot or case_service.get(case_id)
     if pinned_evidence_ids and not set(pinned_evidence_ids).issubset(set(case.evidence_ids)):
         raise ValueError("Pinned evidence IDs must belong to the case snapshot")
@@ -112,7 +125,6 @@ def investigate_case_workflow(
     hypo_id = f"hypo-{uuid.uuid4().hex[:12]}"
     active_settings = settings or DeepSeekSettings()
 
-    # 2. Check sufficiency immediately (before graph/evidence calls)
     if len(case.evidence_ids) == 0:
         return InvestigationHypothesis(
             hypothesis_id=hypo_id,
@@ -124,7 +136,6 @@ def investigate_case_workflow(
             model_version=None,
         )
 
-    # 3. Check LLM_OFF mode immediately
     if active_settings.api_key is None or deepseek_provider is None:
         return InvestigationHypothesis(
             hypothesis_id=hypo_id,
@@ -136,7 +147,6 @@ def investigate_case_workflow(
             model_version=None,
         )
 
-    # 4. Retrieve evidence and trace
     if case_snapshot is not None or pinned_evidence_ids:
         all_items = evidence_store.get_many(case.evidence_ids)
         item_map = {item.evidence_id: item for item in all_items}
@@ -154,15 +164,7 @@ def investigate_case_workflow(
 
         seen_ids: set[str] = set()
         ordered_evidence: list[EvidenceItem] = []
-        for item in pinned_items:
-            if item.evidence_id not in seen_ids:
-                seen_ids.add(item.evidence_id)
-                ordered_evidence.append(item)
-        for item in mitigating_items:
-            if item.evidence_id not in seen_ids:
-                seen_ids.add(item.evidence_id)
-                ordered_evidence.append(item)
-        for item in supporting_items:
+        for item in (*pinned_items, *mitigating_items, *supporting_items):
             if item.evidence_id not in seen_ids:
                 seen_ids.add(item.evidence_id)
                 ordered_evidence.append(item)
@@ -171,16 +173,24 @@ def investigate_case_workflow(
         mitigating = get_mitigating_evidence(case_id, case_service, evidence_store)
         ordered_evidence = supporting + mitigating
 
+    trace_result: TraceGraphResult | None = None
     try:
-        get_fund_trace(case_id, case_service, graph_repo)
+        if case_snapshot is not None:
+            trace_result = graph_repo.get_subgraph_by_edge_ids(
+                edge_ids=case.trace_edge_ids,
+                seed_entity=case.seed_entity,
+            )
+        else:
+            trace_result = get_fund_trace(case_id, case_service, graph_repo)
     except (ReferentialIntegrityError, ValueError) as exc:
         logger.debug("Trace lookup skipped or failed for case %s: %s", case_id, exc)
 
-    # 5. Build prompt with trusted evidence summaries
     prompt = construct_investigator_prompt(
-        case, ordered_evidence, pinned_evidence_ids=pinned_evidence_ids
+        case,
+        ordered_evidence,
+        pinned_evidence_ids=pinned_evidence_ids,
+        trace=trace_result,
     )
-    # 6. Execute budgeted AI call
     try:
         raw_output = deepseek_provider.generate_hypothesis(case_id, prompt)
     except BudgetExceededError:
@@ -214,12 +224,10 @@ def investigate_case_workflow(
             model_version=active_settings.model_name,
         )
 
-    # 7. Validate citations and claims against evidence supplied in prompt
     allowed_ids = {e.evidence_id for e in ordered_evidence}
     valid_claims: list[MaterialClaim] = []
 
     for claim in raw_output.claims:
-        # Citation rule: non-empty citations, all in allowed_ids
         if len(claim.cited_evidence_ids) == 0 or not set(claim.cited_evidence_ids).issubset(
             allowed_ids
         ):

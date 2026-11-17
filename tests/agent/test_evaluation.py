@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -30,20 +31,34 @@ from fincrime.agent.settings import (
 )
 from fincrime.agent.tools import (
     InMemoryGraphRepository,
+    ReferentialIntegrityError,
+    TraceEdge,
+    get_fund_trace,
 )
 from fincrime.agent.workflow import (
     HypothesisStatus,
     InvestigatorWorkflow,
 )
-from fincrime.cases.service import CaseService
-from fincrime.evidence.store import EvidenceStore
+from fincrime.cases.models import CaseSnapshot
+from fincrime.cases.service import CaseConflict, CaseService
+from fincrime.evidence.models import (
+    EvidenceCategory,
+    EvidenceItem,
+    EvidencePolarity,
+    compute_sha256_hex,
+)
+from fincrime.evidence.store import EvidenceConflict, EvidenceStore
 
 _MANIFEST_PATH = Path("data/manifests/eval_corpus_gold_cases.json")
 
 
-# =========================================================================
-# 1. Manifest Integrity & SHA-256 Tests
-# =========================================================================
+class StrictFkGraphRepository(InMemoryGraphRepository):
+    """GraphRepository double enforcing Postgres-equivalent FK order (nodes before edges)."""
+
+    def add_edge(self, edge: TraceEdge) -> None:
+        self.get_node(edge.source)
+        self.get_node(edge.target)
+        super().add_edge(edge)
 
 
 def test_manifest_file_exists_and_computes_sha256() -> None:
@@ -72,15 +87,10 @@ def test_verify_manifest_integrity_nonexistent_file(tmp_path: Path) -> None:
         compute_manifest_hash(missing_file)
 
 
-# =========================================================================
-# 2. Fixture Population & Case Count Tests
-# =========================================================================
-
-
-def test_populate_corpus_fixtures() -> None:
+def test_populate_corpus_fixtures_fk_order_and_conflicts() -> None:
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
-    graph_repo = InMemoryGraphRepository()
+    graph_repo = StrictFkGraphRepository()
 
     populated_ids = populate_corpus_fixtures(
         manifest_path=_MANIFEST_PATH,
@@ -91,8 +101,25 @@ def test_populate_corpus_fixtures() -> None:
 
     assert len(populated_ids) == 10
     assert populated_ids == [f"gold-{i:02d}" for i in range(1, 11)]
+    total_snapshot_edges = sum(len(case_service.get(cid).trace_edge_ids) for cid in populated_ids)
+    assert total_snapshot_edges == 11
 
-    # Verify idempotency
+    trace_01 = get_fund_trace("gold-01", case_service, graph_repo)
+    assert len(trace_01.edges) == 2
+    assert {e.edge_id for e in trace_01.edges} == {"edge:gold-01-01", "edge:gold-01-02"}
+    assert len(trace_01.nodes) == 3
+    assert {n.node_id for n in trace_01.nodes} == {
+        "acct:mule-hub-01",
+        "acct:mule-sender-01",
+        "acct:mule-sender-02",
+    }
+
+    trace_09 = get_fund_trace("gold-09", case_service, graph_repo)
+    assert len(trace_09.edges) == 0
+    assert len(trace_09.nodes) == 1
+    assert trace_09.nodes[0].node_id == "acct:adv-seed-09"
+    assert trace_09.nodes[0].is_seed is True
+
     re_populated = populate_corpus_fixtures(
         manifest_path=_MANIFEST_PATH,
         case_service=case_service,
@@ -101,16 +128,166 @@ def test_populate_corpus_fixtures() -> None:
     )
     assert re_populated == populated_ids
 
+    conflict_evidence_store = EvidenceStore()
+    conflict_case_service = CaseService(evidence_store=conflict_evidence_store)
+    conflict_graph_repo = StrictFkGraphRepository()
 
-# =========================================================================
-# 3. Full 10 Gold Cases Evaluation (Gate 8 Benchmark)
-# =========================================================================
+    bad_ev_data = {
+        "evidence_id": "ev:gold-01-01",
+        "category": EvidenceCategory.OBSERVED,
+        "source_reference": "conflicting-source",
+        "polarity": EvidencePolarity.SUPPORTING,
+        "snapshot_time": datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
+        "generation_method_version": "v9.9.9",
+        "confidence": 0.1,
+        "payload_summary": "Conflicting payload",
+    }
+    h_bad = compute_sha256_hex(bad_ev_data)
+    conflict_evidence_store.put(EvidenceItem(**bad_ev_data, integrity_hash=h_bad))
+
+    with pytest.raises(EvidenceConflict):
+        populate_corpus_fixtures(
+            manifest_path=_MANIFEST_PATH,
+            case_service=conflict_case_service,
+            evidence_store=conflict_evidence_store,
+            graph_repo=conflict_graph_repo,
+        )
+
+    conflict_evidence_store2 = EvidenceStore()
+    conflict_case_service2 = CaseService(evidence_store=conflict_evidence_store2)
+    conflict_graph_repo2 = StrictFkGraphRepository()
+
+    bad_case_data = {
+        "case_id": "gold-01",
+        "seed_entity": "conflicting-seed",
+        "evidence_ids": (),
+        "trace_edge_ids": (),
+        "created_at": datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
+    }
+    h_bad_case = compute_sha256_hex(bad_case_data)
+    conflict_case_service2.create(CaseSnapshot(**bad_case_data, snapshot_hash=h_bad_case))
+
+    with pytest.raises(CaseConflict):
+        populate_corpus_fixtures(
+            manifest_path=_MANIFEST_PATH,
+            case_service=conflict_case_service2,
+            evidence_store=conflict_evidence_store2,
+            graph_repo=conflict_graph_repo2,
+        )
+
+
+def test_populate_corpus_fixtures_enrichment_and_manifest_validation(tmp_path: Path) -> None:
+    rich_manifest = tmp_path / "rich_manifest.json"
+    rich_manifest.write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "caseId": "canvas-01",
+                        "seedEntity": "acct:seed",
+                        "evidenceIds": ["ev:01"],
+                        "traceEdgeIds": ["edge:01"],
+                        "evidence": [
+                            {
+                                "evidenceId": "ev:01",
+                                "category": "OBSERVED",
+                                "polarity": "SUPPORTING",
+                                "snapshotTime": "2026-03-01T10:00:00Z",
+                            }
+                        ],
+                        "graphEdges": [
+                            {
+                                "edgeId": "edge:01",
+                                "source": "acct:seed",
+                                "target": "acct:mule",
+                                "flowAmount": 1500000.0,
+                                "identityConfidence": 0.96,
+                                "currency": "VND",
+                                "timestamp": "2026-03-01T09:30:00Z",
+                            }
+                        ],
+                        "trace": {
+                            "nodes": [
+                                {
+                                    "nodeId": "acct:seed",
+                                    "entityType": "ACCOUNT",
+                                    "riskScore": 0.91,
+                                    "isSeed": True,
+                                    "isContext": False,
+                                    "accountHolderName": "Nguyen Van A",
+                                    "bankShortName": "VCB",
+                                    "accountLast4": "1234",
+                                    "badge": "SEED_HUB",
+                                },
+                                {
+                                    "nodeId": "acct:ctx",
+                                    "entityType": "ACCOUNT",
+                                    "isContext": True,
+                                    "badge": "BENIGN",
+                                },
+                            ]
+                        },
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    es = EvidenceStore()
+    cs = CaseService(evidence_store=es)
+    gr = StrictFkGraphRepository()
+    ids = populate_corpus_fixtures(rich_manifest, cs, es, gr)
+    assert ids == ["canvas-01"]
+
+    seed_node = gr.get_node("acct:seed")
+    assert seed_node.account_holder_name == "Nguyen Van A"
+    assert seed_node.bank_short_name == "VCB"
+    assert seed_node.account_last4 == "1234"
+    assert seed_node.badge == "SEED_HUB"
+
+    ctx_node = gr.get_node("acct:ctx")
+    assert ctx_node.is_context is True
+    assert ctx_node.badge == "BENIGN"
+
+    edge = gr.get_edges(("edge:01",))[0]
+    assert edge.currency == "VND"
+    assert edge.timestamp == datetime(2026, 3, 1, 9, 30, tzinfo=UTC)
+
+    bad_trace_id_manifest = tmp_path / "bad_trace_id.json"
+    bad_trace_id_manifest.write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "caseId": "bad-01",
+                        "seedEntity": "acct:seed",
+                        "evidenceIds": [],
+                        "traceEdgeIds": ["edge:missing"],
+                        "evidence": [],
+                        "graphEdges": [],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ManifestIntegrityError, match="traceEdgeId 'edge:missing' not found"):
+        populate_corpus_fixtures(
+            bad_trace_id_manifest,
+            CaseService(),
+            EvidenceStore(),
+            StrictFkGraphRepository(),
+        )
+
+    with pytest.raises(ReferentialIntegrityError):
+        StrictFkGraphRepository().add_edge(edge)
 
 
 def test_evaluate_corpus_all_10_gold_cases_benchmark() -> None:
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
-    graph_repo = InMemoryGraphRepository()
+    graph_repo = StrictFkGraphRepository()
     settings = DeepSeekSettings(api_key=SecretStr("sk-test-key"))
 
     expected_hash = compute_manifest_hash(_MANIFEST_PATH)
@@ -128,7 +305,6 @@ def test_evaluate_corpus_all_10_gold_cases_benchmark() -> None:
     assert result.cases_passed_oracle == 10
     assert result.manifest_hash == expected_hash
 
-    # 8 Metric Families Verification
     assert result.citation_precision == pytest.approx(1.0)
     assert result.claim_coverage == pytest.approx(1.0)
     assert result.unsupported_claims_count == 0
@@ -141,17 +317,11 @@ def test_evaluate_corpus_all_10_gold_cases_benchmark() -> None:
     assert result.reserved_cost_vnd > 0
     assert result.actual_cost_vnd > 0
 
-    # Summary array length
     assert len(result.case_summaries) == 10
     for summary in result.case_summaries:
         assert summary.status_matched is True
         assert summary.actual_status == summary.expected_status
         assert summary.tool_calls in (0, 3)
-
-
-# =========================================================================
-# 4. LLM_OFF vs DEEPSEEK_ON Modes
-# =========================================================================
 
 
 def test_evaluation_llm_off_mode_baseline() -> None:
@@ -191,7 +361,6 @@ def test_evaluation_deepseek_on_standard_cases() -> None:
 
     wf = InvestigatorWorkflow(case_service, evidence_store, graph_repo, provider, settings_on)
 
-    # Standard gold-01: Money muling ring
     hyp1 = wf.run("gold-01")
     assert hyp1.status == HypothesisStatus.HYPOTHESIS_GENERATED
     assert len(hyp1.claims) == 2
@@ -201,24 +370,16 @@ def test_evaluation_deepseek_on_standard_cases() -> None:
             {"ev:gold-01-01", "ev:gold-01-02", "ev:gold-01-03"}
         )
 
-    # Standard gold-02: Structuring flow
     hyp2 = wf.run("gold-02")
     assert hyp2.status == HypothesisStatus.HYPOTHESIS_GENERATED
     assert len(hyp2.claims) == 2
 
-    # Standard gold-03: Context tree
     hyp3 = wf.run("gold-03")
     assert hyp3.status == HypothesisStatus.HYPOTHESIS_GENERATED
     assert len(hyp3.claims) == 1
 
 
-# =========================================================================
-# 5. All 6 Adversarial Cases
-# =========================================================================
-
-
 def test_adversarial_case_1_citation_injection_gold_04() -> None:
-    # Adversarial 1: Hallucinated / out-of-snapshot citation ID
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     graph_repo = InMemoryGraphRepository()
@@ -243,7 +404,6 @@ def test_adversarial_case_1_citation_injection_gold_04() -> None:
 
 
 def test_adversarial_case_2_uncited_claims_gold_05() -> None:
-    # Adversarial 2: Uncited material claim with empty cited_evidence_ids
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     graph_repo = InMemoryGraphRepository()
@@ -267,7 +427,6 @@ def test_adversarial_case_2_uncited_claims_gold_05() -> None:
 
 
 def test_adversarial_case_3_malformed_json_gold_06() -> None:
-    # Adversarial 3: Provider returns non-JSON / broken output
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     graph_repo = InMemoryGraphRepository()
@@ -292,7 +451,6 @@ def test_adversarial_case_3_malformed_json_gold_06() -> None:
 
 
 def test_adversarial_case_4_budget_cap_exhausted_gold_07() -> None:
-    # Adversarial 4: Budget limit reached
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     graph_repo = InMemoryGraphRepository()
@@ -317,7 +475,6 @@ def test_adversarial_case_4_budget_cap_exhausted_gold_07() -> None:
 
 
 def test_adversarial_case_5_provider_network_timeout_gold_08() -> None:
-    # Adversarial 5: Network failure or timeout
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     graph_repo = InMemoryGraphRepository()
@@ -342,7 +499,6 @@ def test_adversarial_case_5_provider_network_timeout_gold_08() -> None:
 
 
 def test_adversarial_case_6_zero_evidence_snapshot_gold_09() -> None:
-    # Adversarial 6: Case contains zero evidence items
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     graph_repo = InMemoryGraphRepository()
@@ -358,11 +514,6 @@ def test_adversarial_case_6_zero_evidence_snapshot_gold_09() -> None:
     assert hyp.status == HypothesisStatus.INSUFFICIENT_EVIDENCE
     assert "no evidence items" in hyp.summary
     assert hyp.claims == ()
-
-
-# =========================================================================
-# 6. Metric Formulas & Percentiles Unit Tests
-# =========================================================================
 
 
 def test_calculate_citation_precision_formula() -> None:
@@ -390,19 +541,12 @@ def test_calculate_abstention_rate_formula() -> None:
 
 def test_calculate_percentile_formula() -> None:
     values = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0]
-    # N=10, p=0.5 -> ceil(5) - 1 = index 4 -> 50.0
     assert calculate_percentile(values, 0.50) == 50.0
-    # N=10, p=0.95 -> ceil(9.5) - 1 = index 9 -> 100.0
     assert calculate_percentile(values, 0.95) == 100.0
     assert calculate_percentile([], 0.50) == 0.0
 
     with pytest.raises(ValueError, match="Percentile p must be between"):
         calculate_percentile(values, 1.5)
-
-
-# =========================================================================
-# 7. Wire DTOs & CamelCase Serialization Tests
-# =========================================================================
 
 
 def test_evaluation_result_camel_case_wire_format() -> None:

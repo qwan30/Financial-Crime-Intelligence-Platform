@@ -19,14 +19,13 @@ def test_unknown_edges_are_excluded_from_ranker_training() -> None:
 
 
 def test_fit_and_rank_edges_deterministic() -> None:
-    # Minimal LightGBM dataset with 4 samples: 2 relevant, 2 benign, 1 unknown
     x = np.array(
         [
             [1.0, 5.0],
             [0.1, 0.2],
             [0.9, 4.0],
             [0.2, 0.1],
-            [0.5, 0.5],  # unknown
+            [0.5, 0.5],
         ],
         dtype=np.float64,
     )
