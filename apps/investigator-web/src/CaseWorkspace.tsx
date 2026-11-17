@@ -21,12 +21,16 @@ export type CaseWorkspaceProps = {
   onSelectEvidence?: (evidenceId: string) => void;
 };
 
+type WorkspaceNotice = {
+  tone: "error" | "info";
+  message: string;
+};
+
 export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
   workbenchData,
   onSubmitFeedback,
   onSelectEvidence,
 }) => {
-  // Case State
   const [currentCase, setCurrentCase] = useState(workbenchData.case);
   const [evidence, setEvidence] = useState(workbenchData.evidence);
   const [pins, setPins] = useState(workbenchData.pins ?? []);
@@ -36,7 +40,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     workbenchData.hypothesisSnapshotHash ?? null
   );
 
-  // View & UI State
   const [view, setView] = useState<ViewState>(() => initialView(workbenchData.trace));
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
@@ -46,10 +49,10 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
   const [isExpanding, setIsExpanding] = useState(false);
   const [isRefreshingHypothesis, setIsRefreshingHypothesis] = useState(false);
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<WorkspaceNotice | null>(null);
   const actionsRef = useRef<CanvasActions | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
 
-  // Time range
   const timeMin = useMemo(() => {
     return trace.timeMin ? Date.parse(trace.timeMin) : null;
   }, [trace.timeMin]);
@@ -58,7 +61,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     return trace.timeMax ? Date.parse(trace.timeMax) : null;
   }, [trace.timeMax]);
 
-  // Derived graph projections
   const projection = useMemo(() => {
     return projectGraph(trace, view);
   }, [trace, view]);
@@ -75,7 +77,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     return new Set(pins.map((p) => p.edgeId));
   }, [pins]);
 
-  // Monotonic Clock Playback
   useEffect(() => {
     if (!playing || timeMin === null || timeMax === null || timeMin >= timeMax) {
       return;
@@ -120,7 +121,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     };
   }, [playing, speed, timeMin, timeMax]);
 
-  // Debounced Hypothesis Refresh
   const scheduleHypothesisRefresh = useCallback(
     (caseId: string, snapshotHash: string) => {
       clearTimeout(refreshTimerRef.current ?? undefined);
@@ -132,7 +132,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
             setHypothesis(res.data.hypothesis);
             setHypothesisSnapshotHash(res.data.snapshotHash);
           } else if (res.error.code === "SNAPSHOT_CONFLICT") {
-            // Reconcile workbench on 409
             const freshWb = await fetchWorkbenchData(caseId);
             if (freshWb.success) {
               setCurrentCase(freshWb.data.case);
@@ -150,20 +149,19 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     []
   );
 
-  // Optimistic Pinning with Rollback
   const handleTogglePin = useCallback(
     async (edgeId: string, isPinned: boolean, typologyTag: TypologyTag | null) => {
       if (!analystId.trim() || !workbenchData.pinningAvailable || isMutating) {
         return;
       }
 
+      setNotice(null);
       setIsMutating(true);
       setPendingPinEdgeId(edgeId);
 
       const oldPins = pins;
       const oldHash = currentCase.snapshotHash;
 
-      // Optimistic update
       if (isPinned) {
         const edge = trace.edges.find((e) => e.edgeId === edgeId);
         if (edge) {
@@ -199,7 +197,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
           setPins(res.data.pins);
           scheduleHypothesisRefresh(currentCase.caseId, res.data.new_snapshot_hash);
         } else {
-          // Rollback on error
           setPins(oldPins);
           if (res.error.code === "SNAPSHOT_CONFLICT") {
             const freshWb = await fetchWorkbenchData(currentCase.caseId);
@@ -209,12 +206,18 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
               setPins(freshWb.data.pins);
             }
           }
-          alert(`Lỗi khi cập nhật ghim SAR: ${res.error.message}`);
+          setNotice({
+            tone: "error",
+            message: `Lỗi khi cập nhật ghim SAR: ${res.error.message}`,
+          });
         }
       } catch (err: unknown) {
         setPins(oldPins);
         const msg = err instanceof Error ? err.message : "Network error";
-        alert(`Lỗi kết nối khi ghim SAR: ${msg}`);
+        setNotice({
+          tone: "error",
+          message: `Lỗi kết nối khi ghim SAR: ${msg}`,
+        });
       } finally {
         setIsMutating(false);
         setPendingPinEdgeId(null);
@@ -231,12 +234,12 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     ]
   );
 
-  // Hop Expansion
   const handleExpandHop = useCallback(async () => {
     if (view.selection?.kind !== "node" || isExpanding) return;
     const nodeId = view.selection.id;
     const knownEdgeIds = trace.edges.map((e) => e.edgeId);
 
+    setNotice(null);
     setIsExpanding(true);
     try {
       const res = await expandGraph(currentCase.caseId, {
@@ -249,9 +252,11 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
         const newEdges = res.data.edges;
         const newNodes = res.data.nodes;
 
-        // Check if new edges discovered
         if (newEdges.length <= knownEdgeIds.length) {
-          alert("Không còn giao dịch trong phạm vi 3 hop");
+          setNotice({
+            tone: "info",
+            message: "Không còn giao dịch trong phạm vi 3 hop",
+          });
         }
 
         setTrace((prev) => ({
@@ -266,17 +271,22 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
           unknownTimeEdgeCount: res.data.unknownTimeEdgeCount ?? prev.unknownTimeEdgeCount,
         }));
       } else {
-        alert(`Mở rộng Hop thất bại: ${res.error.message}`);
+        setNotice({
+          tone: "error",
+          message: `Mở rộng Hop thất bại: ${res.error.message}`,
+        });
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Network error";
-      alert(`Lỗi kết nối khi mở rộng Hop: ${msg}`);
+      setNotice({
+        tone: "error",
+        message: `Lỗi kết nối khi mở rộng Hop: ${msg}`,
+      });
     } finally {
       setIsExpanding(false);
     }
   }, [view.selection, isExpanding, trace.edges, currentCase]);
 
-  // Reveal hidden branch
   const handleRevealBranch = useCallback((edgeIds: string[]) => {
     setView((prev) => {
       const nextOverride = new Set(prev.viewOverrideEdgeIds);
@@ -287,7 +297,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     });
   }, []);
 
-  // Restore hidden
   const handleRestoreHidden = useCallback(() => {
     setView((prev) => ({
       ...prev,
@@ -296,7 +305,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     }));
   }, []);
 
-  // Play / Pause toggle
   const handlePlayToggle = useCallback(() => {
     if (!playing) {
       if (timeMax !== null && view.cutoffMs !== null && view.cutoffMs >= timeMax) {
@@ -306,17 +314,14 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     setPlaying((p) => !p);
   }, [playing, timeMax, timeMin, view.cutoffMs]);
 
-  // Selection handler
   const handleSelection = useCallback((sel: Selection) => {
     setView((prev) => ({ ...prev, selection: sel }));
   }, []);
 
-  // Focus handler
   const handleFocus = useCallback((nodeId: string | null) => {
     setView((prev) => ({ ...prev, focusedNodeId: nodeId }));
   }, []);
 
-  // Hidden flow click from card
   const handleHiddenFlowClick = useCallback((nodeId: string) => {
     setView((prev) => ({
       ...prev,
@@ -325,7 +330,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     }));
   }, []);
 
-  // Toggle cluster expansion
   const handleToggleCluster = useCallback((clusterId: string) => {
     setView((prev) => {
       const nextExpanded = new Set(prev.expandedClusterIds);
@@ -338,7 +342,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
     });
   }, []);
 
-  // Keyboard shortcut actions
   const handleTogglePinSelected = useCallback(() => {
     if (view.selection?.kind === "edge") {
       const edgeId = view.selection.id;
@@ -388,7 +391,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
         background: "#07090e",
       }}
     >
-      {/* 65% Left Canvas Area */}
       <div
         className="canvas-area-wrapper"
         data-testid="trace-graph-container"
@@ -405,15 +407,66 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
           trace={trace}
           view={view}
           projection={projection}
-          clusters={clusterProj}
           pinnedEdgeIds={pinnedEdgeIds}
           pendingPinEdgeId={pendingPinEdgeId}
           onSelection={handleSelection}
           onFocus={handleFocus}
           onHiddenFlow={handleHiddenFlowClick}
-          onToggleCluster={handleToggleCluster}
           actionsRef={actionsRef}
         />
+
+        {notice && (
+          <div
+            role={notice.tone === "error" ? "alert" : "status"}
+            data-testid="workspace-notice"
+            style={{
+              position: "absolute",
+              top: "68px",
+              left: "16px",
+              zIndex: 20,
+              maxWidth: "min(560px, calc(100% - 32px))",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              padding: "10px 14px",
+              borderRadius: "8px",
+              background:
+                notice.tone === "error"
+                  ? "rgba(69, 10, 10, 0.95)"
+                  : "rgba(30, 41, 59, 0.95)",
+              border:
+                notice.tone === "error"
+                  ? "1px solid #f43f5e"
+                  : "1px solid #f59e0b",
+              color: notice.tone === "error" ? "#fecdd3" : "#fef3c7",
+              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.45)",
+              fontFamily:
+                "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontSize: "13px",
+            }}
+          >
+            <span>{notice.message}</span>
+            <button
+              type="button"
+              aria-label="Đóng thông báo"
+              onClick={() => setNotice(null)}
+              style={{
+                background: "transparent",
+                border: "1px solid currentColor",
+                color: "inherit",
+                borderRadius: "4px",
+                padding: "2px 8px",
+                fontSize: "12px",
+                fontWeight: 600,
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              Đóng
+            </button>
+          </div>
+        )}
 
         <CanvasControls
           view={view}
@@ -449,7 +502,6 @@ export const CaseWorkspace: React.FC<CaseWorkspaceProps> = ({
         />
       </div>
 
-      {/* 35% Right Inspector Drawer */}
       <div
         className="inspector-area-wrapper"
         style={{

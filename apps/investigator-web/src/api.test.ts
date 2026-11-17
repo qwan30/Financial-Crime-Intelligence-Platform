@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  expandGraph,
   fetchCase,
   fetchWorkbenchData,
   FeedbackRequest,
+  pinEvidence,
+  refreshHypothesis,
   submitFeedback,
   WorkbenchData,
 } from "./api";
@@ -10,6 +13,7 @@ import {
 describe("api client", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe("fetchWorkbenchData", () => {
@@ -222,6 +226,116 @@ describe("api client", () => {
         expect(res.error.code).toBe("SUBMIT_FEEDBACK_ERROR");
         expect(res.error.message).toBe("Timeout");
       }
+    });
+  });
+
+  describe("defensive envelope parsing and bearer token auth", () => {
+    it("handles non-JSON 502 gateway response without throwing SyntaxError", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response("<html><body>502 Bad Gateway</body></html>", {
+          status: 502,
+          statusText: "Bad Gateway",
+          headers: { "Content-Type": "text/html" },
+        })
+      );
+
+      const res = await fetchWorkbenchData("case_502");
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.data).toBeNull();
+        expect(res.error.code).toBe("FETCH_ERROR");
+        expect(res.error.message).toMatch(/^HTTP 502/);
+      }
+    });
+
+    it("normalizes non-envelope 401 JSON response into safe ErrorEnvelope across endpoints", async () => {
+      globalThis.fetch = vi.fn().mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ detail: "Unauthorized" }), {
+            status: 401,
+            statusText: "Unauthorized",
+            headers: { "Content-Type": "application/json" },
+          })
+      );
+
+      const wbRes = await fetchWorkbenchData("case_401");
+      expect(wbRes).toEqual({
+        success: false,
+        data: null,
+        error: {
+          code: "FETCH_ERROR",
+          message: "HTTP 401: Unauthorized",
+        },
+      });
+
+      const expandRes = await expandGraph("case_401", {
+        nodeId: "n1",
+        knownEdgeIds: [],
+        snapshotHash: "hash1",
+      });
+      expect(expandRes.success).toBe(false);
+      if (!expandRes.success) {
+        expect(expandRes.error.code).toBe("EXPAND_GRAPH_ERROR");
+        expect(expandRes.error.message).toContain("Unauthorized");
+      }
+
+      const hypRes = await refreshHypothesis("case_401", "hash1");
+      expect(hypRes.success).toBe(false);
+      if (!hypRes.success) {
+        expect(hypRes.error.code).toBe("REFRESH_HYPOTHESIS_ERROR");
+        expect(hypRes.error.message).toContain("Unauthorized");
+      }
+    });
+
+    it("injects trimmed Authorization Bearer header when VITE_CASE_API_TOKEN is configured", async () => {
+      vi.stubEnv("VITE_CASE_API_TOKEN", "  secret-case-token-42  ");
+
+      const fetchMock = vi.fn().mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: { status: "ok" },
+              error: null,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+      );
+      globalThis.fetch = fetchMock;
+
+      await fetchCase("case_auth");
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        "/cases/case_auth",
+        expect.objectContaining({
+          headers: {
+            Authorization: "Bearer secret-case-token-42",
+          },
+        })
+      );
+
+      await pinEvidence(
+        "case_auth",
+        {
+          edge_id: "edge-1",
+          analyst_id: "analyst_01",
+          is_pinned: true,
+          typology_tag: "LAYERING",
+        },
+        '"abc123"'
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        "/cases/case_auth/evidence/pin",
+        expect.objectContaining({
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "If-Match": '"abc123"',
+            Authorization: "Bearer secret-case-token-42",
+          },
+        })
+      );
     });
   });
 });
