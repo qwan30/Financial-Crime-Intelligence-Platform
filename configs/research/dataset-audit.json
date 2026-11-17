@@ -1,0 +1,21 @@
+{
+  "schema_version": "dataset-audit.v1",
+  "sources": [
+    {"source_id": "amlsim-20k-fanin200", "archive_path": "data/raw/amlsim/sample/20K_fanin200.tgz", "archive_sha256": "e2479ab7a1ecfcd369a7738c855364825561bf9d888d2ad53174e0ed10fd1f1b", "transactions_member": "20K_fanin200/transactions.csv", "nodes_member": "20K_fanin200/nodes.csv", "metadata_member": "20K_fanin200/metadata.txt"},
+    {"source_id": "amlsim-20k-cycle200", "archive_path": "data/raw/amlsim/sample/20K_cycle200.tgz", "archive_sha256": "da85ffd26f2c0a082f69b038a9bb5ebd2b6e9c0df15707381aeddcfcb572ae20", "transactions_member": "20K_cycle200/transactions.csv", "nodes_member": "20K_cycle200/nodes.csv", "metadata_member": "20K_cycle200/metadata.txt"},
+    {"source_id": "amlsim-20k-fanin200cycle200", "archive_path": "data/raw/amlsim/sample/20K_fanin200cycle200.tgz", "archive_sha256": "f187bc5784223cdee137ac603164f7183fd58f114090f39e2a12543b6bf48319", "transactions_member": "20K_fanin200cycle200/transactions.csv", "nodes_member": "20K_fanin200cycle200/nodes.csv", "metadata_member": "20K_fanin200cycle200/metadata.txt"}
+  ],
+  "observation_start": "2000-01-01T00:00:00Z",
+  "tick_seconds": 1,
+  "snapshot_ticks": [25, 50, 75, 100, 125, 149],
+  "window_ticks": [10, 30],
+  "primary_alert_budget": 100,
+  "diagnostic_alert_budgets": [50, 100, 200],
+  "temporal_probe_cutoff": 100,
+  "temporal_probe_embargo": 0,
+  "stream_prefix_rows": [100, 1000, 5000],
+  "stream_timeout_seconds": 60,
+  "llm_mode": "OFF",
+  "training_mode": "ASSESS_ONLY",
+  "network_allowed": false
+}
