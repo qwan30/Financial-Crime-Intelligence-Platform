@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
+from typing import Any
 
+from pydantic import BaseModel
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -36,6 +37,13 @@ from fincrime.evidence.models import (
     canonical_json_bytes,
 )
 from fincrime.evidence.store import EvidenceConflict, EvidenceNotFound
+
+
+def validate_jsonb_payload[M: BaseModel](model_cls: type[M], payload: Any) -> M:
+    if isinstance(payload, (str, bytes, bytearray)):
+        return model_cls.model_validate_json(payload)
+    return model_cls.model_validate(payload, strict=False)
+
 
 metadata = MetaData()
 
@@ -113,7 +121,6 @@ case_feedback = Table(
 )
 
 
-# Transaction-sharing functions (no commit)
 def put_evidence(conn: Connection, item: EvidenceItem) -> EvidenceItem:
     item_bytes = canonical_json_bytes(item.model_dump(mode="python", by_alias=False))
     stmt = select(evidence_items).where(evidence_items.c.evidence_id == item.evidence_id)
@@ -236,7 +243,6 @@ def put_feedback(conn: Connection, event: AnalystFeedbackEvent) -> AnalystFeedba
     return event
 
 
-# Postgres Repository Implementations
 class PostgresEvidenceRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -251,7 +257,7 @@ class PostgresEvidenceRepository:
             row = conn.execute(stmt).first()
             if row is None:
                 raise EvidenceNotFound(f"EvidenceItem '{evidence_id}' not found.")
-            return EvidenceItem.model_validate_json(json.dumps(row.payload))
+            return validate_jsonb_payload(EvidenceItem, row.payload)
 
     def get_many(self, evidence_ids: Sequence[str]) -> list[EvidenceItem]:
         if not evidence_ids:
@@ -260,8 +266,7 @@ class PostgresEvidenceRepository:
             stmt = select(evidence_items).where(evidence_items.c.evidence_id.in_(evidence_ids))
             rows = conn.execute(stmt).all()
             items_by_id = {
-                row.evidence_id: EvidenceItem.model_validate_json(json.dumps(row.payload))
-                for row in rows
+                row.evidence_id: validate_jsonb_payload(EvidenceItem, row.payload) for row in rows
             }
             results: list[EvidenceItem] = []
             for eid in evidence_ids:
@@ -289,7 +294,7 @@ class PostgresGraphRepository:
             row = conn.execute(stmt).first()
             if row is None:
                 raise ReferentialIntegrityError(f"Node not found: {node_id}")
-            return TraceNode.model_validate_json(json.dumps(row.payload))
+            return validate_jsonb_payload(TraceNode, row.payload)
 
     def get_edges(self, edge_ids: tuple[str, ...]) -> tuple[TraceEdge, ...]:
         if not edge_ids:
@@ -298,7 +303,7 @@ class PostgresGraphRepository:
             stmt = select(graph_edges).where(graph_edges.c.edge_id.in_(edge_ids))
             rows = conn.execute(stmt).all()
             edges_by_id = {
-                row.edge_id: TraceEdge.model_validate_json(json.dumps(row.payload)) for row in rows
+                row.edge_id: validate_jsonb_payload(TraceEdge, row.payload) for row in rows
             }
             missing = [eid for eid in edge_ids if eid not in edges_by_id]
             if missing:
@@ -318,7 +323,6 @@ class PostgresGraphRepository:
             raise ValueError(f"max_edges must be in 1..100, got {max_edges}")
 
         with self._engine.connect() as conn:
-            # Check seed
             seed_row = conn.execute(
                 select(graph_nodes).where(graph_nodes.c.node_id == seed_entity)
             ).first()
@@ -338,7 +342,7 @@ class PostgresGraphRepository:
                 select(graph_nodes).where(graph_nodes.c.node_id.in_(needed_node_ids))
             ).all()
             nodes_by_id = {
-                r.node_id: TraceNode.model_validate_json(json.dumps(r.payload)) for r in node_rows
+                r.node_id: validate_jsonb_payload(TraceNode, r.payload) for r in node_rows
             }
             for nid in needed_node_ids:
                 if nid not in nodes_by_id:
@@ -367,7 +371,7 @@ class PostgresCaseRepository:
             row = conn.execute(stmt).first()
             if row is None:
                 raise CaseNotFound(f"Case '{case_id}' not found.")
-            return CaseSnapshot.model_validate_json(json.dumps(row.payload))
+            return validate_jsonb_payload(CaseSnapshot, row.payload)
 
     def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
         with self._engine.begin() as conn:

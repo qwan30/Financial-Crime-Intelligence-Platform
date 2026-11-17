@@ -186,31 +186,31 @@ def test_postgres_feedback_persistence_and_conflict(postgres_url: str) -> None:
     )
     case_repo.create(case)
 
-    # Feedback on nonexistent case
     nonexistent_fb = AnalystFeedbackEvent.create_new(
+        event_id="fb:nonexistent:01",
         case_id="case:nonexistent",
         analyst_id="analyst_01",
         disposition=Disposition.ESCALATE,
-        rationale="Needs review",
+        reason="Needs review",
+        snapshot_hash=case.snapshot_hash,
     )
     with pytest.raises(CaseNotFound):
         case_repo.append_feedback(nonexistent_fb)
 
-    # Feedback on existing case
     fb = AnalystFeedbackEvent.create_new(
+        event_id="fb:01",
         case_id=case.case_id,
         analyst_id="analyst_01",
         disposition=Disposition.ESCALATE,
-        rationale="Legitimate escalation",
+        reason="Legitimate escalation",
+        snapshot_hash=case.snapshot_hash,
     )
     appended = case_repo.append_feedback(fb)
     assert appended.event_id == fb.event_id
 
-    # Idempotent re-append
     assert case_repo.append_feedback(fb).event_id == fb.event_id
 
-    # Conflict on same event_id with different payload
-    diff_fb = fb.model_copy(update={"rationale": "Different rationale"})
+    diff_fb = fb.model_copy(update={"reason": "Different rationale"})
     with pytest.raises(FeedbackConflict):
         case_repo.append_feedback(diff_fb)
 
@@ -228,12 +228,104 @@ def test_postgres_get_many_order_and_missing(postgres_url: str) -> None:
     ev_repo.put(ev2)
     ev_repo.put(ev3)
 
-    # Order preserved
     res = ev_repo.get_many(["ev:many:03", "ev:many:01", "ev:many:02"])
     assert [x.evidence_id for x in res] == ["ev:many:03", "ev:many:01", "ev:many:02"]
 
-    # Missing raises
     with pytest.raises(EvidenceNotFound):
         ev_repo.get_many(["ev:many:01", "ev:many:missing"])
 
     engine.dispose()
+
+
+def test_jsonb_direct_validation_across_repositories_and_pinning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.dialects.postgresql import JSONB
+    from sqlalchemy.ext.compiler import compiles
+
+    from fincrime.cases.pinning import PinCommand, PinningService
+    from fincrime.storage.postgres import metadata
+
+    @compiles(JSONB, "sqlite")
+    def _compile_jsonb_sqlite(_type: object, _compiler: object, **_kw: object) -> str:
+        return "JSON"
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    metadata.create_all(engine)
+
+    ev_repo = PostgresEvidenceRepository(engine)
+    graph_repo = PostgresGraphRepository(engine)
+    case_repo = PostgresCaseRepository(engine)
+    pin_service = PinningService(engine)
+
+    ev = make_evidence_item("ev:sqlite:001")
+    ev_repo.put(ev)
+
+    seed_node = TraceNode(node_id="hub", entity_type="ACCOUNT", is_seed=True)
+    mule_node = TraceNode(node_id="mule1", entity_type="ACCOUNT")
+    graph_repo.add_node(seed_node)
+    graph_repo.add_node(mule_node)
+
+    edge = TraceEdge(
+        edge_id="TXN-SQLITE-01",
+        source="mule1",
+        target="hub",
+        flow_amount=5000000.0,
+        currency="VND",
+        timestamp=datetime(2026, 9, 8, 8, 30, tzinfo=UTC),
+        relationship_type="NAPAS_247",
+        identity_confidence=0.99,
+    )
+    graph_repo.add_edge(edge)
+
+    case = CaseSnapshot.create_new(
+        case_id="case_sqlite_01",
+        seed_entity="hub",
+        evidence_ids=(ev.evidence_id,),
+        trace_edge_ids=(edge.edge_id,),
+        created_at=datetime(2026, 9, 8, 8, 0, tzinfo=UTC),
+    )
+    case_repo.create(case)
+
+    pinned = pin_service.set_pin(
+        case.case_id,
+        PinCommand(
+            edge_id=edge.edge_id,
+            analyst_id="analyst_01",
+            is_pinned=True,
+            typology_tag="SMURFING",
+        ),
+        case.snapshot_hash,
+    )
+    assert len(pinned.pins) == 1
+
+    def _forbid_validate_json(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("model_validate_json must not be called for dict JSONB payloads")
+
+    for model_cls in (EvidenceItem, TraceNode, TraceEdge, CaseSnapshot):
+        monkeypatch.setattr(model_cls, "model_validate_json", _forbid_validate_json)
+
+    assert ev_repo.get(ev.evidence_id) == ev
+    assert ev_repo.get_many([ev.evidence_id]) == [ev]
+    assert graph_repo.get_node("hub") == seed_node
+    assert graph_repo.get_edges((edge.edge_id,)) == (edge,)
+    subgraph = graph_repo.get_subgraph_by_edge_ids((edge.edge_id,), seed_entity="hub")
+    assert len(subgraph.edges) == 1
+    assert case_repo.get(case.case_id) == pinned.case
+    read_pinned = pin_service.read(case.case_id)
+    assert read_pinned.case == pinned.case
+    assert len(read_pinned.pins) == 1
+    assert read_pinned.pins[0].transaction == edge
+
+    engine.dispose()
+
+
+def test_validate_jsonb_payload_string_and_bytes_fallback() -> None:
+    from fincrime.storage.postgres import validate_jsonb_payload
+
+    ev = make_evidence_item("ev:fallback:001")
+    raw_str = ev.model_dump_json()
+    raw_bytes = raw_str.encode("utf-8")
+
+    assert validate_jsonb_payload(EvidenceItem, raw_str) == ev
+    assert validate_jsonb_payload(EvidenceItem, raw_bytes) == ev

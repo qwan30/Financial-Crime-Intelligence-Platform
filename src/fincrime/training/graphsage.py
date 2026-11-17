@@ -49,14 +49,24 @@ def build_neighbor_loader(data: Data, input_nodes: Tensor, batch_size: int) -> N
     )
 
 
-def train_graphsage_epoch(model: GraphSAGEDetector, data: Data, learning_rate: float) -> float:
+def train_graphsage_epoch(
+    model: GraphSAGEDetector,
+    data: Data,
+    learning_rate: float,
+    *,
+    optimizer: torch.optim.Optimizer | None = None,
+) -> float:
     """Train GraphSAGE detector for one epoch and return scalar cross-entropy loss."""
     if (
-        not isinstance(learning_rate, (int, float))
+        isinstance(learning_rate, bool)
+        or not isinstance(learning_rate, (int, float))
         or not math.isfinite(learning_rate)
         or learning_rate <= 0
     ):
         raise ValueError(f"learning_rate must be a positive finite float, got {learning_rate}")
+
+    if optimizer is not None and not isinstance(optimizer, torch.optim.Optimizer):
+        raise TypeError(f"optimizer must be a torch.optim.Optimizer or None, got {type(optimizer)}")
 
     if (
         not hasattr(data, "x")
@@ -73,12 +83,16 @@ def train_graphsage_epoch(model: GraphSAGEDetector, data: Data, learning_rate: f
         )
 
     model.train()
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
-    optimizer.zero_grad()
+    active_optimizer = (
+        optimizer
+        if optimizer is not None
+        else torch.optim.Adam(model.parameters(), lr=learning_rate)
+    )
+    active_optimizer.zero_grad()
     logits = model(data.x, data.edge_index)
     loss = functional.cross_entropy(logits[train_mask], data.y[train_mask])
     loss.backward()  # type: ignore[no-untyped-call]
-    optimizer.step()
+    active_optimizer.step()
 
     loss_val = float(loss.detach().item())
     if not math.isfinite(loss_val):
