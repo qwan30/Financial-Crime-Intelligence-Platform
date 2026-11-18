@@ -2,40 +2,40 @@
 
 - **Dự án:** Financial Crime Intelligence Platform (`v0.1.0` — Stabilized V1)
 - **Ngày cập nhật xác minh:** 18/11/2026 *(so với baseline quét ngày 17/11/2026)*
-- **Nhánh Git / Commit HEAD:** `feat/v1-stabilization` @ `bf381d7`
-- **Trạng thái cổng chất lượng:** **10/10 phát hiện (`F-01..F-10`) ĐÃ KHẮC PHỤC (`RESOLVED`)** · **619 passed / 9 skipped (`0 failed`) Pytest** · **41/41 Vitest PASS** · **0 lỗi Ruff & MyPy Strict**
+- **Nhánh Git / Commit HEAD:** `feat/v1-stabilization` @ `4ab3b8a`
+- **Trạng thái cổng chất lượng:** **10/10 phát hiện (`F-01..F-10`) + cầu nối End-to-End ĐÃ KHẮC PHỤC (`RESOLVED`)** · **639 passed / 9 skipped (`0 failed`) Pytest + JUnit XML Receipt** · **51/51 Vitest PASS** · **8/8 Playwright E2E PASS (`LIVE_E2E=1`)** · **0 lỗi Ruff & MyPy Strict (101 tệp)**
 - **Báo cáo tương tác HTML (100% Offline):** [REPO_SCAN_REPORT.html](REPO_SCAN_REPORT.html)
 
-> **Tổng kết đợt ổn định hóa V1 (`feat/v1-stabilization`):**
-> 1. **Giải phóng dung lượng ổ đĩa:** Đã xóa toàn bộ 4 Git worktrees dư thừa (`.worktrees/`), `.drawio-tmp/`, `nonexistent/`, `.superpowers/` và `apps/investigator-web/.mypy_cache/`, giảm tổng dung lượng workspace từ **4.55 GiB (`117,995` tệp)** xuống còn **1.45 GiB (`38,804` tệp)** — **giải phóng 3.10 GiB (`79,191` tệp)**.
-> 2. **Tích hợp TraceLab & Bảo mật toàn diện:** Gộp thành công động cơ nhân quả thời gian `TraceLab`, bổ sung xác thực Bearer token hằng-thời-gian + chống giả mạo `analyst_id` + rate limit `/hypothesis` + LRU cache an toàn luồng trên `case_api`, khóa lỗ hổng path traversal trong `streaming/replay.py`, giữ trạng thái `Adam` optimizer cho `GraphSAGE`, và đóng gói chuẩn `research/` + `py.typed` + CLI `fincrime`.
-> 3. **Frontend & Bundle Optimization:** `apps/investigator-web` (29 tệp nguồn/test/config, 7,360 LOC / 6,680 SLOC) đã chuẩn hóa `parseEnvelope`, thay toàn bộ `window.alert()` bằng thông báo nội tuyến hỗ trợ truy cập (`role="alert"`/`"status"`), và tách vendor chunks (`cytoscape`: `443.83 kB`, `react-vendor`: `193.69 kB`, `index`: `59.58 kB` — toàn bộ `< 500 kB`).
+> **Tổng kết đợt ổn định hóa & hoàn thiện End-to-End V1 (`feat/v1-stabilization`):**
+> 1. **Giải phóng dung lượng ổ đĩa:** Đã xóa toàn bộ 4 Git worktrees dư thừa (`.worktrees/`), `.drawio-tmp/`, `nonexistent/`, `.superpowers/` và `apps/investigator-web/.mypy_cache/`, giảm tổng dung lượng workspace từ **4.55 GiB (`117,995` tệp)** xuống còn **1.44 GiB (`38,818` tệp)** — **giải phóng 3.11 GiB (`79,177` tệp)**.
+> 2. **Cầu nối End-to-End, Dual-Dialect Storage & Tối ưu O(1) Streaming:** Kết nối liền mạch AMLSim/Point-in-Time Scoring -> `TraceLab` -> kho lưu trữ quan hệ SQLite/PostgreSQL 17 (`fincrime seed-alert-cases` & `import-canvas`); bổ sung API hàng đợi `/cases`, lịch sử phán quyết `/feedback`, xuất hồ sơ `/sar`, Prometheus `/metrics`, kiểm thực số học AI (`CLAIM-012`), biên nhận JUnit XML chống XXE (`CLAIM-016`), và tối ưu `OnlineGraphAccumulator` lên **38,260 events/s** (`0.13s` cho 5,000 sự kiện, tương đương bit-exact `float.hex()`).
+> 3. **Forensic Command Center UI & Live E2E:** `apps/investigator-web` (34 tệp nguồn/test/config, 10,636 LOC / 9,677 SLOC) triển khai hệ thống thiết kế Command Center (`design-tokens.css`, `@container` responsive table cho Hàng đợi Vụ án, native `<dialog>` cho xuất SAR & Phiên xác thực, `[role="tablist"]` Inspector), đạt `51/51` Vitest, `8/8` Playwright E2E (bao gồm `LIVE_E2E=1` không mock), và tách vendor chunks (`cytoscape`: `443.83 kB`, `react-vendor`: `193.69 kB`, `index`: `84.34 kB` — toàn bộ `< 500 kB`).
 
 ---
 
 ## 1. TỔNG QUAN PHÂN LOẠI BỀ MẶT REPOSITORY SAU DỌN DẸP (SURFACE CLASSIFICATION)
 
-Tổng dung lượng không gian làm việc hiện tại (không tính `.git/` gốc): **38,804 tệp**, **1.45 GiB** (`1,555,948,313 bytes`, đã giảm **3.10 GiB** so với mức `4.55 GiB` trước khi dọn).
+Tổng dung lượng không gian làm việc hiện tại (không tính `.git/` gốc): **38,818 tệp**, **1.44 GiB** (`1,550,473,574 bytes`, đã giảm **3.11 GiB** so với mức `4.55 GiB` trước khi dọn).
 
 | Nhóm phân loại (`repo-scan`) | Số tệp | Tổng dung lượng | Tỷ lệ đĩa | LOC / SLOC | Thành phần chính |
 |---|---:|---:|---:|---:|---|
-| **1. Project Code** | 184 | 1.14 MB | 0.077% | 33,762 / 29,136 | `src/fincrime/`, `apps/`, `research/`, `tests/`, `migrations/`, `infra/`, `.github/` |
-| **2. Project Docs & Specs** | 75 | 7.80 MB | 0.525% | 47,551 / 43,259 | `docs/`, `.superpower/`, `.orchestration/`, `reports/*.md`, `data/manifests/` |
-| **3. Embedded / Installed Third-Party** | 38,131 | 1.27 GiB | 87.537% | — | `.venv/`, `node_modules/`, `data/raw/` (ignored), `uv.lock`, `package-lock.json` |
-| **4. Build, Cache & Temp Artifacts** | 414 | 176.00 MB | 11.861% | — | `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `dist/` (đã xóa sạch `.worktrees/` & `.drawio-tmp/`) |
+| **1. Project Code** | 196 | 1.36 MB | 0.092% | 40,625 / 35,313 | `src/fincrime/`, `apps/`, `research/`, `tests/`, `migrations/`, `infra/`, `.github/` |
+| **2. Project Docs & Specs** | 75 | 7.80 MB | 0.528% | 47,661 / 43,363 | `docs/`, `.superpower/`, `.orchestration/`, `reports/*.md`, `data/manifests/` |
+| **3. Embedded / Installed Third-Party** | 38,132 | 1.27 GiB | 87.846% | — | `.venv/`, `node_modules/`, `data/raw/` (ignored), `uv.lock`, `package-lock.json` |
+| **4. Build, Cache & Temp Artifacts** | 415 | 170.56 MB | 11.535% | — | `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `dist/` (đã xóa sạch `.worktrees/` & `.drawio-tmp/`) |
 
 ### 1.1. Thống kê chi tiết mã nguồn `Project Code` theo phân hệ
 
 | Phân hệ / Thư mục | Số tệp | Tổng dòng (LOC) | SLOC thực | Dung lượng |
 |---|---:|---:|---:|---:|
-| `apps/case_api` | 5 | 1,268 | 1,093 | 43.0 KB |
-| `apps/investigator-web (src+e2e+cfg)` | 29 | 7,360 | 6,680 | 227.7 KB |
-| `infra/configs/.github/root` | 15 | 508 | 439 | 15.4 KB |
+| `apps/case_api` | 6 | 1,851 | 1,612 | 62.4 KB |
+| `apps/investigator-web (src+e2e+cfg)` | 34 | 10,636 | 9,677 | 324.6 KB |
+| `infra/configs/.github/root` | 18 | 682 | 585 | 20.6 KB |
 | `migrations` | 2 | 175 | 146 | 6.3 KB |
 | `research/*.py` | 6 | 4,641 | 4,235 | 187.2 KB |
-| `src/fincrime (root)` | 3 | 96 | 78 | 4.0 KB |
-| `src/fincrime/agent` | 6 | 1,660 | 1,422 | 59.3 KB |
-| `src/fincrime/cases` | 6 | 994 | 825 | 36.0 KB |
+| `src/fincrime (root)` | 3 | 172 | 144 | 6.9 KB |
+| `src/fincrime/agent` | 6 | 1,783 | 1,531 | 63.8 KB |
+| `src/fincrime/cases` | 7 | 1,635 | 1,406 | 59.6 KB |
 | `src/fincrime/contracts` | 2 | 106 | 81 | 2.9 KB |
 | `src/fincrime/data` | 10 | 881 | 741 | 30.3 KB |
 | `src/fincrime/evaluation` | 3 | 139 | 109 | 5.3 KB |
@@ -44,18 +44,18 @@ Tổng dung lượng không gian làm việc hiện tại (không tính `.git/` 
 | `src/fincrime/features` | 2 | 44 | 35 | 1.5 KB |
 | `src/fincrime/graph` | 3 | 100 | 81 | 3.2 KB |
 | `src/fincrime/mlops` | 2 | 100 | 82 | 3.5 KB |
-| `src/fincrime/monitoring` | 3 | 198 | 157 | 7.0 KB |
-| `src/fincrime/release` | 2 | 229 | 196 | 7.8 KB |
-| `src/fincrime/storage` | 2 | 379 | 329 | 13.4 KB |
-| `src/fincrime/streaming` | 5 | 607 | 502 | 23.0 KB |
+| `src/fincrime/monitoring` | 3 | 214 | 169 | 7.4 KB |
+| `src/fincrime/release` | 2 | 309 | 264 | 10.4 KB |
+| `src/fincrime/storage` | 2 | 486 | 424 | 17.7 KB |
+| `src/fincrime/streaming` | 5 | 912 | 771 | 33.2 KB |
 | `src/fincrime/tracing` | 6 | 1,706 | 1,469 | 61.0 KB |
 | `src/fincrime/training` | 6 | 399 | 325 | 13.9 KB |
-| `tests` | 62 | 11,915 | 9,905 | 405.0 KB |
-| **Tổng Project Code** | **184** | **33,762** | **29,136** | **1.14 MB** |
+| `tests` | 64 | 13,397 | 11,220 | 457.7 KB |
+| **Tổng Project Code** | **196** | **40,625** | **35,313** | **1.36 MB** |
 
 ### 1.2. Trạng thái Git Working Tree tại thời điểm xuất báo cáo
 - **Tệp đã sửa đổi chưa commit:** Không có (`0` tệp)
-- **Tệp chưa theo dõi (Untracked):** `REPO_SCAN_REPORT.html`, `REPO_SCAN_REPORT.md`
+- **Tệp chưa theo dõi (Untracked):** Không có (`0` tệp ngoài cặp báo cáo `REPO_SCAN_REPORT.{md,html}`)
 - **Bảo vệ `.gitignore`:** `.env`, `data/raw/`, `artifacts/`, `dist/`, `.worktrees/` và `.superpowers/` đều được chặn sạch khỏi Git.
 
 ---
@@ -80,20 +80,20 @@ Tổng dung lượng không gian làm việc hiện tại (không tính `.git/` 
 
 | Module / Phân hệ | Phán quyết (`Verdict`) | Tóm tắt đánh giá & Bằng chứng xác minh |
 |---|---|---|
-| **apps/case_api — Hardened FastAPI Case & Workbench Service (auth, mappers, main)** | **Core Asset** | Đã tái cấu trúc thành 3 module rõ ràng (auth.py, mappers.py, main.py): xác thực Bearer token hằng-thời-gian (secrets.compare_digest) kèm ràng buộc danh tính analyst chống giả mạo (401/403), kiểm tra 409 SNAPSHOT_CONFLICT trên feedback, SlidingWindowRateLimiter (429 RATE_LIMITED) bảo vệ /hypothesis, OrderedDict LRU cache (max 256) giữ global_cache_lock và dọn _InFlightLock theo reference-count. *Đã thăng hạng từ Rebuild -> Core Asset (F-01, F-03, F-09 RESOLVED; kiểm chứng qua tests/api/test_hardening.py).* |
-| **src/fincrime/agent — Guarded DeepSeek Copilot & Corpus Evaluator** | **Core Asset** | Triển khai GuardedDeepSeekProvider với đóng fallback httpx.Client() trong finally:, đưa tóm tắt đồ thị Fund Trace Topology (get_fund_trace) vào construct_investigator_prompt, và hợp nhất populate_corpus_fixtures (ManifestIntegrityError + chèn TraceNode trước TraceEdge bảo toàn khóa ngoại PostgreSQL). *F-08 RESOLVED; 93/93 tests trong tests/tracing + tests/agent PASS.* |
-| **src/fincrime/cases — Case Snapshot, Pinning & Canvas BFS** | **Core Asset** | CaseSnapshot bất biến với canonical SHA-256 hash, PinningService khóa hàng SELECT ... FOR UPDATE kết hợp validate_jsonb_payload trực tiếp (bỏ json.dumps dư thừa), và CanvasService giới hạn duyệt đồ thị 3-hop / 100 cạnh. *F-09 RESOLVED; tương thích đầy đủ PostgreSQL 17 & SQLite JSONB integration tests.* |
+| **apps/case_api — Hardened FastAPI Case, Queue, SAR & Telemetry Service (auth, mappers, sar, main)** | **Core Asset** | Triển khai 4 module rõ ràng (auth.py, mappers.py, sar.py, main.py): xác thực Bearer token hằng-thời-gian (secrets.compare_digest) kèm ràng buộc danh tính analyst, GET /cases (hàng đợi phân trang, tìm kiếm q, lọc disposition), GET /cases/{id}/feedback, GET /cases/{id}/sar (hồ sơ SAR/STR Markdown ký SHA-256), GET /metrics (Prometheus middleware chuẩn hóa route template) và hỗ trợ khởi tạo dual-dialect SQLite / PostgreSQL 17. *Đã thăng hạng Core Asset (F-01, F-03, F-09 RESOLVED; kiểm chứng qua tests/api/test_hardening.py & test_e2e_endpoints.py).* |
+| **src/fincrime/agent — Guarded DeepSeek Copilot, Numeric Grounding & Corpus Evaluator** | **Core Asset** | Triển khai GuardedDeepSeekProvider (đóng httpx.Client trong finally:), đưa Fund Trace Topology vào construct_investigator_prompt, khóa CLAIM-012 qua is_claim_numerically_grounded (kiểm tra đối chiếu số tiền/đơn vị k/m/b/triệu/tỷ trong nhận định AI với chứng cứ trích dẫn trong ngưỡng sai số 1%), và hợp nhất populate_corpus_fixtures. *F-08 & CLAIM-012 RESOLVED; toàn bộ tests/tracing + tests/agent PASS.* |
+| **src/fincrime/cases — Alert-to-Case TraceLab Bridge, Pinning & Canvas BFS** | **Core Asset** | Đóng cầu nối End-to-End qua alert_bridge.py (bridge_events_to_cases & seed_cases_from_amlsim_archive: chấm điểm rủi ro point-in-time -> TraceLab generate_candidates -> lưu đồ thị nhân quả + chứng cứ cân bằng SUPPORTING/MITIGATING vào SQLite/PostgreSQL), cùng CaseSnapshot bất biến, PinningService khóa hàng SELECT ... FOR UPDATE và CanvasService 3-hop / 100 cạnh. *F-09 RESOLVED; kiểm chứng thực tế qua tests/cases/test_alert_bridge.py & test_service.py.* |
 | **src/fincrime/evidence — Evidence Integrity & Lineage** | **Core Asset** | Chuẩn hóa dữ liệu bằng canonical_json_bytes và kiểm thực integrity_hash SHA-256 ở tầng Pydantic model_validator, bắt buộc timezone-aware UTC. *Thiết kế sạch, không có nợ kỹ thuật.* |
 | **src/fincrime/data & contracts — Ingestion, Quarantine & Splits** | **Core Asset** | Kiểm tra checksum SHA-256 và giới hạn giải nén (chống ZipSlip/ZipBomb), chia tập train/val/test theo thời gian chống rò rỉ tương lai, ghi Parquet write-once và provenance manifest. *Bao gồm cả src/fincrime/contracts (schemas cho manifest & training).* |
 | **src/fincrime/graph, features & tracing — Temporal Graph & TraceLab Engine** | **Core Asset** | Tích hợp hoàn chỉnh động cơ nhân quả thời gian TraceLab (tracing/models.py, snapshots.py, candidates.py, cli.py) hỗ trợ duyệt forward/backward/both công bằng theo RootBranch chống ngập smurfing, mã loại trừ chuẩn hóa (TEMPORAL_ORDER_VIOLATION, OUTSIDE_WINDOW, GAP_EXCEEDED, EDGE_ALREADY_IN_PATH) và xuất JSON định danh SHA-256. *Đã gộp đầy đủ nhánh feat/tracelab; đạt 0 lỗi ruff và 0 lỗi mypy strict.* |
-| **src/fincrime/training, evaluation, mlops, monitoring & release** | **Core Asset** | Huấn luyện Logistic Regression, LightGBM, GraphSAGE (PyG), cổng kiểm định thăng hạng 5-seed bootstrap, đánh giá PSI drift, xác minh MLflow và đóng gói release manifest ký SHA-256. *F-04 RESOLVED: train_graphsage_epoch nhận tham số tùy chọn optimizer bảo toàn trạng thái momentum exp_avg/exp_avg_sq qua nhiều epoch.* |
-| **src/fincrime/storage & migrations — PostgreSQL 17 Persistence** | **Core Asset** | Định nghĩa 7 bảng SQLAlchemy Core với JSONB + canonical_bytes (cases, case_snapshots, case_evidence, case_feedback, evidence_items, graph_nodes, graph_edges) và migration Alembic hoàn chỉnh. *F-09 RESOLVED: thay thế toàn bộ 11 vị trí json.dumps(row.payload) bằng validate_jsonb_payload trực tiếp.* |
-| **src/fincrime/streaming — Replay State Machine & Hardened Quarantine** | **Core Asset** | Kiểm thực TransactionEnvelope nghiêm ngặt, máy trạng thái replay_records phát hiện duplicate/conflict theo tọa độ (topic, partition, offset), kiểm tra tương đương offline/online và ghi lỗi vào JSONL quarantine. *F-02 RESOLVED: ràng buộc topic theo regex ^[a-zA-Z0-9._-]+$ và xác minh is_relative_to(base_dir) chống path traversal.* |
-| **apps/investigator-web — React 19 + Cytoscape Forensic Canvas** | **Core Asset** | Giao diện điều tra viên với parseEnvelope/requestEnvelope phòng vệ trước lỗi 502 HTML/non-envelope JSON, tự động đính kèm VITE_CASE_API_TOKEN, thông báo nội tuyến workspace-notice có hỗ trợ đóng (role=alert/status, bỏ toàn bộ window.alert), và tách vendor chunks (cytoscape 443.83 kB, react-vendor 193.69 kB). *F-06, F-07, F-10 RESOLVED: 41/41 Vitest tests PASS, npm run build 0 cảnh báo chunk size, đã xóa .mypy_cache đặt nhầm.* |
+| **src/fincrime/training, evaluation, mlops, monitoring & release** | **Core Asset** | Huấn luyện Logistic Regression, LightGBM, GraphSAGE (PyG), cổng kiểm định thăng hạng 5-seed bootstrap, đánh giá PSI drift, Prometheus API telemetry, xác minh MLflow và đóng gói release manifest ký SHA-256 kèm kiểm thực biên nhận JUnit XML chống XXE (verify_junit_xml_receipt). *F-04 & CLAIM-016 RESOLVED: bảo toàn Adam momentum qua nhiều epoch và xác thực biên nhận JUnit XML trên thực tế.* |
+| **src/fincrime/storage & migrations — Dual-Dialect SQLite & PostgreSQL 17 Persistence** | **Core Asset** | Định nghĩa 7 bảng SQLAlchemy Core với JSON().with_variant(JSONB(), 'postgresql'), TZDateTime chuẩn hóa UTC trên SQLite, create_storage_engine + ensure_storage_schema (PRAGMA foreign_keys=ON), list_cases/list_feedback và migration Alembic hoàn chỉnh. *F-09 RESOLVED: chạy trực tiếp zero-Docker với SQLite cục bộ và tương thích 100% DDL JSONB trên PostgreSQL 17.* |
+| **src/fincrime/streaming — O(1) Persistent Online Accumulator & Hardened Quarantine** | **Core Asset** | Tối ưu hóa OnlineGraphAccumulator bằng cấu trúc dữ liệu bền vững bất biến (_PSeq, _PMap 32x32, ingest_many) đạt >38,260 events/s tuần tự (>43,239 events/s theo lô) trên 5,000 sự kiện AMLSim với độ chính xác bit-exact float.hex() tuyệt đối so với đồ thị batch, kết hợp replay_records và JSONL quarantine chống path traversal. *F-02 & O(N^2) Bottleneck RESOLVED: giảm thời gian nạp 5,000 sự kiện từ >60s TIMEOUT xuống 0.13s.* |
+| **apps/investigator-web — React 19 + Cytoscape Forensic Command Center** | **Core Asset** | Trung tâm chỉ huy điều tra số học (design-tokens.css, tabular-nums, không dùng CDN ngoài): Hàng đợi Vụ án (@container responsive table + KPI), hộp thoại <dialog> chuẩn gốc cho xuất hồ sơ SAR/STR & Phiên xác thực Bearer, thanh tab phân vùng Inspector ([role='tablist']), dòng thời gian Lịch sử Phán quyết, và bộ kiểm thử Playwright E2E live-fullstack không mock. *F-06, F-07, F-10 RESOLVED: 51/51 Vitest tests PASS, 8/8 Playwright E2E PASS (gồm LIVE_E2E=1), npm run build 0 cảnh báo.* |
 | **research/ — Packaged Dataset Exploitation, Replay & Audit Suite** | **Core Asset** | Đóng gói chính thức với research/__init__.py, khai báo numpy/scipy trong pyproject.toml, đồng bộ hóa run_reverse_time_probe với TraceLab và Fund Trace Topology, bảo vệ trường hợp thiếu data/raw/amlsim/.git khi chạy trên CI sạch. *Đã thăng hạng từ Extract & Merge -> Core Asset (F-05, F-10 RESOLVED; 0 lỗi ruff, 0 lỗi mypy strict, 14/14 research tests PASS).* |
-| **src/fincrime/cli.py & Entrypoints + PEP 561 py.typed** | **Core Asset** | Bổ sung src/fincrime/py.typed, khai báo [project.scripts] fincrime = "fincrime.cli:main" (với 5 lệnh: resource-profile, write-run-artifact, pilot-admission, trace-import-amlsim, trace) và cấu hình [tool.mypy] packages = ["fincrime", "apps", "research"]. *Đã thăng hạng từ Extract & Merge -> Core Asset (F-05, F-10 RESOLVED; uv run mypy không tham số kiểm tra thành công 91 tệp).* |
-| **tests/ — Full-Stack Automated Verification Suite (628 tests)** | **Core Asset** | Bộ kiểm thử tự động mở rộng lên 628 test cases bao phủ toàn bộ domain, TraceLab, API auth/rate-limit/LRU, JSONB, path-traversal quarantine, GraphSAGE optimizer và gói research. *Thực thi toàn bộ suite đạt 619 passed, 9 skipped (Docker Postgres fixtures), 0 failed; 0 lỗi ruff/mypy.* |
-| **infra/, configs/ & .github/workflows/ci.yml — CI Quality Gates & Compose** | **Extract & Merge** | Cổng CI quality-gate đã mở rộng kiểm tra ruff format --check, ruff check và mypy trên toàn bộ src apps research tests migrations; .gitignore đã chặn .worktrees/ và .superpowers/. *Cổng CI đã hoàn tất (F-05 RESOLVED). Adapter kết nối Kafka 4.0 / Redis 8.0 thật vẫn thuộc lộ trình mở rộng V2.* |
+| **src/fincrime/cli.py & Entrypoints + PEP 561 py.typed** | **Core Asset** | Bổ sung src/fincrime/py.typed, khai báo [project.scripts] fincrime = "fincrime.cli:main" với 7 subcommands (resource-profile, write-run-artifact, pilot-admission, trace-import-amlsim, trace, import-canvas, seed-alert-cases) tự động che mật khẩu DB URL và cấu hình [tool.mypy] packages. *Đã thăng hạng Core Asset (F-05, F-10 RESOLVED; uv run mypy không tham số kiểm tra thành công 101 tệp).* |
+| **tests/ — Full-Stack Automated Verification Suite (648 tests)** | **Core Asset** | Bộ kiểm thử tự động mở rộng lên 648 test cases bao phủ toàn bộ domain, Alert-to-Case TraceLab bridge, dual-dialect SQLite E2E lifecycle, numeric claim grounding, O(1) streaming parity, JUnit XML XXE safety, Compose/Dockerfile contracts và gói research. *Thực thi toàn bộ suite đạt 639 passed, 9 skipped (9 test PostgreSQL chạy unskipped trên job CI postgres-integration), 0 failed.* |
+| **infra/, configs/ & .github/workflows/ci.yml — App Containers, Compose & Postgres CI** | **Core Asset** | Bổ sung infra/Dockerfile.api (non-root Python 3.12 + uv), infra/Dockerfile.web + nginx.conf (multi-stage Node 20 -> Nginx 1.27 SPA + API proxy), profile 'app' trong docker-compose.yml (100% cổng 127.0.0.1 + healthcheck), cùng job postgres-integration (postgres:17-alpine) và xác thực JUnit XML receipt trong .github/workflows/ci.yml. *Đã thăng hạng từ Extract & Merge -> Core Asset (toàn bộ hợp đồng container và cổng CI xanh 100%).* |
 | **Spec Directory Consolidation (.superpower vs docs/superpowers)** | **Extract & Merge** | Thư mục rác .superpowers/ đã được xóa khỏi đĩa và đưa vào .gitignore; hiện còn tài liệu thiết kế tại .superpower/specs/ và docs/superpowers/. *Có thể hợp nhất .superpower/specs/ về docs/superpowers/ trong đợt dọn tài liệu tiếp theo.* |
 | **docs/, data/manifests/, .orchestration/ & reports/*.md** | **Core Asset** | Tài liệu kiến trúc hệ thống (archify HTML/SVG/GIF/WebM, sơ đồ C4/ERD Draw.io & Mermaid), runbook phát hành cục bộ, manifest dữ liệu và nhật ký quyết định SDLC. *Lưu ý nhỏ: 7 tệp HTML archify tĩnh có gọi fonts.googleapis.com khi mở trực tuyến; REPO_SCAN_REPORT.html hoàn toàn self-contained offline.* |
 | **Managed Environments & Raw Corpus (.venv, node_modules, lockfiles, amlbench)** | **Core Asset** | Các môi trường phụ thuộc được khóa chặt qua uv.lock (đã đồng bộ numpy/scipy/fincrime entrypoint) và package-lock.json cùng tập mẫu amlbench ngoài Git. *Môi trường cài đặt hợp lệ; loại trừ khỏi thống kê SLOC mã nguồn sở hữu.* |
@@ -123,15 +123,16 @@ Tổng dung lượng không gian làm việc hiện tại (không tính `.git/` 
 
 | Công cụ / Cổng kiểm tra | Lệnh thực thi thực tế | Kết quả xác minh trực tiếp |
 |---|---|---|
-| **Ruff Format Gate** | `uv run ruff format --check src apps research tests migrations` | **PASS (Exit 0):** `138 files already formatted` (`0` lỗi định dạng). |
+| **Ruff Format Gate** | `uv run ruff format --check src apps research tests migrations` | **PASS (Exit 0):** `142 files already formatted` (`0` lỗi định dạng). |
 | **Ruff Lint Gate** | `uv run ruff check src apps research tests migrations` | **PASS (Exit 0):** `All checks passed!` (giảm từ `38` lỗi xuống **`0` lỗi**). |
-| **MyPy (Bare Default CLI)** | `uv run mypy` | **PASS (Exit 0):** `Success: no issues found in 91 source files` (xác nhận `src/fincrime/py.typed` + `[tool.mypy] packages`). |
-| **MyPy (Explicit CI Gate)** | `uv run mypy src apps research migrations` | **PASS (Exit 0):** `Success: no issues found in 77 source files` (Strict mode). |
-| **Pytest (Full Monorepo Suite)** | `uv run --all-groups pytest -q --tb=short` | **PASS (Exit 0):** **`619 passed, 9 skipped, 0 failed`** trên tổng số **628 test cases** (9 test skip là fixture PostgreSQL Docker khi không đặt `TEST_DATABASE_URL`). |
-| **CLI Entrypoint Gate** | `uv run fincrime --help` & `uv run fincrime trace --help` | **PASS (Exit 0):** Hiển thị đầy đủ 5 subcommands (`resource-profile`, `write-run-artifact`, `pilot-admission`, `trace-import-amlsim`, `trace`). |
+| **MyPy (Bare Default CLI)** | `uv run mypy` | **PASS (Exit 0):** `Success: no issues found in 101 source files` (xác nhận `src/fincrime/py.typed` + `[tool.mypy] packages`). |
+| **MyPy (Explicit CI Gate)** | `uv run mypy src apps research migrations` | **PASS (Exit 0):** `Success: no issues found in 79 source files` (Strict mode). |
+| **Pytest & JUnit XML Receipt** | `uv run --all-groups pytest --junitxml=... -q --tb=short` | **PASS (Exit 0):** **`639 passed, 9 skipped, 0 failed`** trên **648 test cases**; `verify_junit_xml_receipt(...) is True` (9 test PostgreSQL chạy unskipped trên job CI `postgres-integration`). |
+| **CLI Entrypoint & Alert Seeding** | `uv run fincrime seed-alert-cases --include-demo-fixture` | **PASS (Exit 0):** Hiển thị đầy đủ 7 subcommands và nạp trực tiếp vụ án nhân quả `TraceLab` từ AMLSim vào SQLite/PostgreSQL. |
 | **Python Package Build** | `uv build` | **PASS (Exit 0):** Đóng gói thành công `financial_crime_intelligence_platform-0.1.0.tar.gz` & `...-py3-none-any.whl`. |
-| **Vitest (Frontend Unit/UI)** | `cd apps/investigator-web && npm test -- --run` | **PASS (Exit 0):** `6 passed (6)` test files, **`41 passed (41)` tests** (tăng từ 36 lên 41 tests). |
-| **Frontend Production Build** | `cd apps/investigator-web && npm run build` | **PASS (Exit 0, 0 warnings):** `index.css` (`3.88 kB`), `index.js` (`59.58 kB`), `react-vendor.js` (`193.69 kB`), `cytoscape.js` (`443.83 kB`) — toàn bộ `< 500 kB`. |
+| **Vitest (Frontend Unit/UI)** | `cd apps/investigator-web && npm test -- --run` | **PASS (Exit 0):** `7 passed (7)` test files, **`51 passed (51)` tests**. |
+| **Frontend Production Build** | `cd apps/investigator-web && npm run build` | **PASS (Exit 0, 0 warnings):** `index.css` (`18.84 kB`), `index.js` (`84.34 kB`), `react-vendor.js` (`193.69 kB`), `cytoscape.js` (`443.83 kB`) — toàn bộ `< 500 kB`. |
+| **Playwright Real-Browser E2E** | `npx playwright test` & `LIVE_E2E=1 npx playwright test` | **PASS (Exit 0):** **`8 passed (8)`** trên Chromium headless (`1440x900` & `1920x1080`) bao gồm kiểm thử tích hợp không mock với FastAPI + SQLite + `/metrics`. |
 
 ---
 
