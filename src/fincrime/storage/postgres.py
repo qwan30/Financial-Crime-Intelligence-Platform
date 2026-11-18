@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     Column,
@@ -17,11 +20,18 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    create_engine,
     insert,
     select,
+    text,
+)
+from sqlalchemy import (
+    event as sa_event,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Dialect, Engine, make_url
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.types import TypeDecorator
 
 from fincrime.agent.tools import (
     ReferentialIntegrityError,
@@ -39,10 +49,80 @@ from fincrime.evidence.models import (
 from fincrime.evidence.store import EvidenceConflict, EvidenceNotFound
 
 
+class TZDateTime(TypeDecorator[datetime]):
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("TZDateTime requires a timezone-aware datetime")
+        utc_val = value.astimezone(UTC)
+        if dialect.name == "sqlite":
+            return utc_val.replace(tzinfo=None)
+        return utc_val
+
+    def process_result_value(
+        self, value: datetime | str | None, dialect: Dialect
+    ) -> datetime | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                return parsed.replace(tzinfo=UTC)
+            return parsed.astimezone(UTC)
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+
 def validate_jsonb_payload[M: BaseModel](model_cls: type[M], payload: Any) -> M:
     if isinstance(payload, (str, bytes, bytearray)):
         return model_cls.model_validate_json(payload)
     return model_cls.model_validate(payload, strict=False)
+
+
+def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
+def create_storage_engine(database_url: str) -> Engine:
+    url = make_url(database_url)
+    if url.get_backend_name() == "sqlite":
+        if url.database in (None, "", ":memory:"):
+            engine = create_engine(
+                database_url,
+                connect_args={"check_same_thread": False},
+                poolclass=StaticPool,
+            )
+        else:
+            if "mode" not in url.query and url.database:
+                Path(url.database).parent.mkdir(parents=True, exist_ok=True)
+            engine = create_engine(
+                database_url,
+                connect_args={"check_same_thread": False},
+            )
+        sa_event.listen(engine, "connect", _enable_sqlite_foreign_keys)
+        return engine
+    return create_engine(database_url)
+
+
+def ensure_storage_schema(engine: Engine) -> None:
+    if engine.dialect.name == "sqlite":
+        if not sa_event.contains(engine, "connect", _enable_sqlite_foreign_keys):
+            sa_event.listen(engine, "connect", _enable_sqlite_foreign_keys)
+        metadata.create_all(engine)
+        with engine.connect() as conn:
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+        return
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1 FROM cases LIMIT 1"))
 
 
 metadata = MetaData()
@@ -51,7 +131,7 @@ evidence_items = Table(
     "evidence_items",
     metadata,
     Column("evidence_id", Text, primary_key=True),
-    Column("payload", JSONB, nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
 )
 
@@ -59,7 +139,7 @@ graph_nodes = Table(
     "graph_nodes",
     metadata,
     Column("node_id", Text, primary_key=True),
-    Column("payload", JSONB, nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
 )
 
@@ -69,7 +149,7 @@ graph_edges = Table(
     Column("edge_id", Text, primary_key=True),
     Column("source", Text, ForeignKey("graph_nodes.node_id"), nullable=False),
     Column("target", Text, ForeignKey("graph_nodes.node_id"), nullable=False),
-    Column("payload", JSONB, nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
     Index("graph_edges_source_idx", "source"),
     Index("graph_edges_target_idx", "target"),
@@ -79,7 +159,7 @@ cases = Table(
     "cases",
     metadata,
     Column("case_id", Text, primary_key=True),
-    Column("payload", JSONB, nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
 )
 
@@ -88,7 +168,7 @@ case_snapshots = Table(
     metadata,
     Column("case_id", Text, ForeignKey("cases.case_id"), nullable=False),
     Column("snapshot_hash", String(64), nullable=False),
-    Column("payload", JSONB, nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
     PrimaryKeyConstraint("case_id", "snapshot_hash"),
 )
@@ -102,7 +182,7 @@ case_evidence = Table(
     Column("is_pinned", Boolean, nullable=False),
     Column("typology_tag", Text, nullable=True),
     Column("analyst_id", Text, nullable=False),
-    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", TZDateTime(), nullable=False),
     PrimaryKeyConstraint("case_id", "edge_id"),
     CheckConstraint("length(trim(analyst_id)) > 0", name="case_evidence_analyst_id_check"),
     CheckConstraint(
@@ -116,7 +196,7 @@ case_feedback = Table(
     metadata,
     Column("event_id", Text, primary_key=True),
     Column("case_id", Text, ForeignKey("cases.case_id"), nullable=False),
-    Column("payload", JSONB, nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
 )
 
@@ -376,3 +456,30 @@ class PostgresCaseRepository:
     def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
         with self._engine.begin() as conn:
             return put_feedback(conn, event)
+
+    def list_cases(self, *, limit: int = 100, offset: int = 0) -> tuple[list[CaseSnapshot], int]:
+        if limit < 1:
+            raise ValueError(f"limit must be >= 1, got {limit}")
+        if offset < 0:
+            raise ValueError(f"offset must be >= 0, got {offset}")
+        with self._engine.connect() as conn:
+            rows = conn.execute(select(cases)).all()
+        ordered = [validate_jsonb_payload(CaseSnapshot, r.payload) for r in rows]
+        ordered.sort(key=lambda c: c.case_id)
+        ordered.sort(key=lambda c: c.created_at, reverse=True)
+        return ordered[offset : offset + limit], len(ordered)
+
+    def list_feedback(self, case_id: str) -> list[AnalystFeedbackEvent]:
+        with self._engine.connect() as conn:
+            case_row = conn.execute(
+                select(cases.c.case_id).where(cases.c.case_id == case_id)
+            ).first()
+            if case_row is None:
+                raise CaseNotFound(f"Case '{case_id}' not found.")
+            rows = conn.execute(
+                select(case_feedback).where(case_feedback.c.case_id == case_id)
+            ).all()
+        events = [validate_jsonb_payload(AnalystFeedbackEvent, r.payload) for r in rows]
+        events.sort(key=lambda e: e.event_id)
+        events.sort(key=lambda e: e.created_at, reverse=True)
+        return events

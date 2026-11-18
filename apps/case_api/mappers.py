@@ -8,7 +8,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from fincrime.agent.tools import TraceEdge, TypologyTag
-from fincrime.cases.models import AdjudicationStatus, CaseSnapshot, Disposition
+from fincrime.cases.models import (
+    AdjudicationStatus,
+    AnalystFeedbackEvent,
+    CaseSnapshot,
+    Disposition,
+)
 from fincrime.evidence.models import EvidenceItem
 
 if TYPE_CHECKING:
@@ -55,6 +60,58 @@ class CaseResponse(BaseDTO):
     trace_edge_ids: list[str]
     created_at: str
     snapshot_hash: str
+
+
+class CaseQueueItemResponse(BaseDTO):
+    case_id: str
+    seed_entity: str
+    created_at: str
+    snapshot_hash: str
+    evidence_count: int
+    trace_edge_count: int
+    max_risk_score: float | None = None
+    total_flow_amount: float = 0.0
+    pin_count: int = 0
+    feedback_count: int = 0
+    latest_disposition: str | None = None
+    latest_adjudication_status: str | None = None
+
+
+class CaseListResult(BaseDTO):
+    items: list[CaseQueueItemResponse]
+    total: int
+
+
+class FeedbackEventResponse(BaseDTO):
+    event_id: str
+    analyst_id: str
+    case_id: str
+    disposition: str
+    reason: str
+    created_at: str
+    snapshot_hash: str
+    model_version: str | None = None
+    adjudication_status: str
+
+
+class FeedbackListResult(BaseDTO):
+    case_id: str
+    items: list[FeedbackEventResponse]
+
+
+class SarReportResponse(BaseDTO):
+    case_id: str
+    generated_at: str
+    seed_entity: str
+    snapshot_hash: str
+    pin_count: int
+    total_pinned_amount: float
+    supporting_evidence_count: int
+    mitigating_evidence_count: int
+    latest_disposition: str | None = None
+    hypothesis_status: str
+    hypothesis_summary: str
+    markdown_report: str
 
 
 class EvidenceResponse(BaseDTO):
@@ -182,6 +239,9 @@ HypothesisEnvelope = Annotated[
 CaseEnvelope = Annotated[
     SuccessEnvelope[CaseResponse] | ErrorEnvelope, Field(discriminator="success")
 ]
+CaseListEnvelope = Annotated[
+    SuccessEnvelope[CaseListResult] | ErrorEnvelope, Field(discriminator="success")
+]
 WorkbenchEnvelope = Annotated[
     SuccessEnvelope[WorkbenchData] | ErrorEnvelope, Field(discriminator="success")
 ]
@@ -193,6 +253,12 @@ TraceEnvelope = Annotated[
 ]
 FeedbackEnvelope = Annotated[
     SuccessEnvelope[dict[str, str]] | ErrorEnvelope, Field(discriminator="success")
+]
+FeedbackListEnvelope = Annotated[
+    SuccessEnvelope[FeedbackListResult] | ErrorEnvelope, Field(discriminator="success")
+]
+SarReportEnvelope = Annotated[
+    SuccessEnvelope[SarReportResponse] | ErrorEnvelope, Field(discriminator="success")
 ]
 
 
@@ -246,6 +312,20 @@ def to_case_response(cs: CaseSnapshot) -> CaseResponse:
         trace_edge_ids=list(cs.trace_edge_ids),
         created_at=format_utc_timestamp(cs.created_at),
         snapshot_hash=cs.snapshot_hash,
+    )
+
+
+def to_feedback_event_response(ev: AnalystFeedbackEvent) -> FeedbackEventResponse:
+    return FeedbackEventResponse(
+        event_id=ev.event_id,
+        analyst_id=ev.analyst_id,
+        case_id=ev.case_id,
+        disposition=ev.disposition.value,
+        reason=ev.reason,
+        created_at=format_utc_timestamp(ev.created_at),
+        snapshot_hash=ev.snapshot_hash,
+        model_version=ev.model_version,
+        adjudication_status=ev.adjudication_status.value,
     )
 
 
