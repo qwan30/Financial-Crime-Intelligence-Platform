@@ -1,17 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearSessionAuth,
   expandGraph,
   fetchCase,
+  fetchCases,
+  fetchFeedbackHistory,
+  fetchSarReport,
   fetchWorkbenchData,
   FeedbackRequest,
+  getSessionAuth,
   pinEvidence,
   refreshHypothesis,
+  setSessionAuth,
   submitFeedback,
   WorkbenchData,
 } from "./api";
 
 describe("api client", () => {
   afterEach(() => {
+    clearSessionAuth();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -336,6 +343,168 @@ describe("api client", () => {
           },
         })
       );
+    });
+
+    it("persists session auth in sessionStorage and prioritizes session token over env token", async () => {
+      vi.stubEnv("VITE_CASE_API_TOKEN", "env-fallback-token");
+      expect(getSessionAuth()).toEqual({
+        apiToken: "env-fallback-token",
+        analystId: "",
+      });
+
+      const updated = setSessionAuth({
+        apiToken: "  session-bearer-99  ",
+        analystId: "  investigator_hoa  ",
+      });
+      expect(updated).toEqual({
+        apiToken: "session-bearer-99",
+        analystId: "investigator_hoa",
+      });
+
+      const fetchMock = vi.fn().mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: { items: [], total: 0 },
+              error: null,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+      );
+      globalThis.fetch = fetchMock;
+
+      await fetchCases({ limit: 25, disposition: "UNREVIEWED", q: "vn_01" });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/cases?limit=25&disposition=UNREVIEWED&q=vn_01",
+        expect.objectContaining({
+          headers: {
+            Authorization: "Bearer session-bearer-99",
+          },
+        })
+      );
+
+      clearSessionAuth();
+      expect(getSessionAuth()).toEqual({
+        apiToken: "env-fallback-token",
+        analystId: "",
+      });
+    });
+  });
+
+  describe("fetchCases, fetchFeedbackHistory, and fetchSarReport", () => {
+    it("fetches case queue items with optional query params", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              items: [
+                {
+                  caseId: "canvas_vn_01",
+                  seedEntity: "hub",
+                  createdAt: "2026-09-08T08:00:00Z",
+                  snapshotHash: "a".repeat(64),
+                  evidenceCount: 3,
+                  traceEdgeCount: 7,
+                  maxRiskScore: 0.92,
+                  totalFlowAmount: 271500000,
+                  pinCount: 1,
+                  feedbackCount: 2,
+                  latestDisposition: "ESCALATE",
+                  latestAdjudicationStatus: "PENDING",
+                },
+              ],
+              total: 1,
+            },
+            error: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const res = await fetchCases({ limit: 50, offset: 0, q: "canvas" });
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        "/cases?limit=50&offset=0&q=canvas"
+      );
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(res.data.total).toBe(1);
+        expect(res.data.items[0].caseId).toBe("canvas_vn_01");
+        expect(res.data.items[0].maxRiskScore).toBe(0.92);
+      }
+    });
+
+    it("fetches feedback history for a case", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              caseId: "canvas_vn_01",
+              items: [
+                {
+                  eventId: "fb-001",
+                  analystId: "analyst_01",
+                  caseId: "canvas_vn_01",
+                  disposition: "ESCALATE",
+                  reason: "High risk shell transfer",
+                  createdAt: "2026-09-08T09:30:00Z",
+                  snapshotHash: "b".repeat(64),
+                  modelVersion: "deepseek-r1",
+                  adjudicationStatus: "PENDING",
+                },
+              ],
+            },
+            error: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const res = await fetchFeedbackHistory("canvas_vn_01");
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        "/cases/canvas_vn_01/feedback"
+      );
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(res.data.items).toHaveLength(1);
+        expect(res.data.items[0].disposition).toBe("ESCALATE");
+      }
+    });
+
+    it("fetches regulatory SAR report dossier", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              caseId: "canvas_vn_01",
+              generatedAt: "2026-09-08T10:00:00Z",
+              seedEntity: "hub",
+              snapshotHash: "c".repeat(64),
+              pinCount: 2,
+              totalPinnedAmount: 200000000,
+              supportingEvidenceCount: 2,
+              mitigatingEvidenceCount: 1,
+              latestDisposition: "CONFIRMED_SUSPICIOUS",
+              hypothesisStatus: "HYPOTHESIS_GENERATED",
+              hypothesisSummary: "Layering via shell company",
+              markdownReport: "# SAR Dossier: canvas_vn_01",
+            },
+            error: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const res = await fetchSarReport("canvas_vn_01");
+      expect(globalThis.fetch).toHaveBeenCalledWith("/cases/canvas_vn_01/sar");
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(res.data.pinCount).toBe(2);
+        expect(res.data.markdownReport).toContain("# SAR Dossier: canvas_vn_01");
+      }
     });
   });
 });

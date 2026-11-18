@@ -131,7 +131,8 @@ export type PinEvidenceRequest = {
 };
 
 export type PinEvidenceResult = {
-  new_snapshot_hash: string;
+  new_snapshot_hash?: string;
+  newSnapshotHash?: string;
   case: CaseResponse;
   evidence: EvidenceResponse[];
   pins: PinnedEvidenceResponse[];
@@ -179,10 +180,81 @@ export type FeedbackRequest = {
   adjudicationStatus?: AdjudicationStatus;
 };
 
+export type FeedbackEventResponse = {
+  eventId: string;
+  analystId: string;
+  caseId: string;
+  disposition: Disposition;
+  reason: string;
+  createdAt: string;
+  snapshotHash: string;
+  modelVersion?: string | null;
+  adjudicationStatus: AdjudicationStatus;
+};
+
+export type FeedbackListResult = {
+  caseId: string;
+  items: FeedbackEventResponse[];
+};
+
+export type CaseQueueItemResponse = {
+  caseId: string;
+  seedEntity: string;
+  createdAt: string;
+  snapshotHash: string;
+  evidenceCount: number;
+  traceEdgeCount: number;
+  maxRiskScore: number | null;
+  totalFlowAmount: number;
+  pinCount: number;
+  feedbackCount: number;
+  latestDisposition: string | null;
+  latestAdjudicationStatus: string | null;
+};
+
+export type CaseListResult = {
+  items: CaseQueueItemResponse[];
+  total: number;
+};
+
+export type FetchCasesParams = {
+  limit?: number;
+  offset?: number;
+  disposition?: string;
+  q?: string;
+};
+
+export type SarReportResponse = {
+  caseId: string;
+  generatedAt: string;
+  seedEntity: string;
+  snapshotHash: string;
+  pinCount: number;
+  totalPinnedAmount: number;
+  supportingEvidenceCount: number;
+  mitigatingEvidenceCount: number;
+  latestDisposition: string | null;
+  hypothesisStatus: string;
+  hypothesisSummary: string;
+  markdownReport: string;
+};
+
+export type SessionAuth = {
+  apiToken: string;
+  analystId: string;
+};
+
 export type CaseEnvelope = SuccessEnvelope<CaseResponse> | ErrorEnvelope;
+export type CaseListEnvelope = SuccessEnvelope<CaseListResult> | ErrorEnvelope;
 export type WorkbenchEnvelope = SuccessEnvelope<WorkbenchData> | ErrorEnvelope;
 export type FeedbackEnvelope =
   | SuccessEnvelope<Record<string, unknown>>
+  | ErrorEnvelope;
+export type FeedbackListEnvelope =
+  | SuccessEnvelope<FeedbackListResult>
+  | ErrorEnvelope;
+export type SarReportEnvelope =
+  | SuccessEnvelope<SarReportResponse>
   | ErrorEnvelope;
 
 export type HypothesisEnvelope =
@@ -191,6 +263,9 @@ export type HypothesisEnvelope =
       hypothesis: HypothesisResponse;
     }>
   | ErrorEnvelope;
+
+const SESSION_API_TOKEN_KEY = "fc.session.apiToken";
+const SESSION_ANALYST_ID_KEY = "fc.session.analystId";
 
 type RequestEnvelopeOptions = {
   method?: string;
@@ -206,12 +281,75 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function readSessionValue(key: string): string {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      return (sessionStorage.getItem(key) ?? "").trim();
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function writeSessionValue(key: string, value: string): void {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const trimmed = value.trim();
+      if (trimmed) {
+        sessionStorage.setItem(key, trimmed);
+      } else {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    return;
+  }
+}
+
+export function getSessionAuth(): SessionAuth {
+  const sessionToken = readSessionValue(SESSION_API_TOKEN_KEY);
+  const envRaw = import.meta.env.VITE_CASE_API_TOKEN;
+  const envToken = typeof envRaw === "string" ? envRaw.trim() : "";
+  return {
+    apiToken: sessionToken || envToken,
+    analystId: readSessionValue(SESSION_ANALYST_ID_KEY),
+  };
+}
+
+export function setSessionAuth(auth: Partial<SessionAuth>): SessionAuth {
+  if (auth.apiToken !== undefined) {
+    writeSessionValue(SESSION_API_TOKEN_KEY, auth.apiToken);
+  }
+  if (auth.analystId !== undefined) {
+    writeSessionValue(SESSION_ANALYST_ID_KEY, auth.analystId);
+  }
+  return getSessionAuth();
+}
+
+export function clearSessionAuth(): SessionAuth {
+  writeSessionValue(SESSION_API_TOKEN_KEY, "");
+  writeSessionValue(SESSION_ANALYST_ID_KEY, "");
+  return getSessionAuth();
+}
+
 function readConfiguredApiToken(overrideToken?: string): string {
-  if (typeof overrideToken === "string") {
+  if (typeof overrideToken === "string" && overrideToken.trim()) {
     return overrideToken.trim();
   }
-  const raw = import.meta.env.VITE_CASE_API_TOKEN;
-  return typeof raw === "string" ? raw.trim() : "";
+  return getSessionAuth().apiToken;
+}
+
+export function buildHeaders(
+  baseHeaders?: Record<string, string>,
+  overrideToken?: string
+): Record<string, string> {
+  const headers: Record<string, string> = { ...baseHeaders };
+  const token = readConfiguredApiToken(overrideToken);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 }
 
 function makeErrorEnvelope(code: string, message: string): ErrorEnvelope {
@@ -335,11 +473,7 @@ async function requestEnvelope<T>(
   url: string,
   options: RequestEnvelopeOptions
 ): Promise<SuccessEnvelope<T> | ErrorEnvelope> {
-  const headers: Record<string, string> = { ...options.headers };
-  const token = readConfiguredApiToken(options.token);
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
+  const headers = buildHeaders(options.headers, options.token);
 
   const init: RequestInit = {};
   if (options.method) init.method = options.method;
@@ -358,6 +492,64 @@ async function requestEnvelope<T>(
         : (options.networkErrorMessage ?? "Unknown network error");
     return makeErrorEnvelope(options.fallbackCode, message);
   }
+}
+
+export async function fetchCases(
+  params?: FetchCasesParams,
+  baseUrl = "",
+  signal?: AbortSignal
+): Promise<CaseListEnvelope> {
+  const searchParams = new URLSearchParams();
+  if (params?.limit !== undefined) {
+    searchParams.set("limit", String(params.limit));
+  }
+  if (params?.offset !== undefined) {
+    searchParams.set("offset", String(params.offset));
+  }
+  if (params?.disposition && params.disposition.trim()) {
+    searchParams.set("disposition", params.disposition.trim());
+  }
+  if (params?.q && params.q.trim()) {
+    searchParams.set("q", params.q.trim());
+  }
+  const query = searchParams.toString();
+  const url = `${baseUrl}/cases${query ? `?${query}` : ""}`;
+
+  return requestEnvelope<CaseListResult>(url, {
+    signal,
+    fallbackCode: "FETCH_CASES_ERROR",
+    networkErrorMessage: "Network error fetching cases",
+  });
+}
+
+export async function fetchFeedbackHistory(
+  caseId: string,
+  baseUrl = "",
+  signal?: AbortSignal
+): Promise<FeedbackListEnvelope> {
+  return requestEnvelope<FeedbackListResult>(
+    `${baseUrl}/cases/${encodeURIComponent(caseId)}/feedback`,
+    {
+      signal,
+      fallbackCode: "FETCH_FEEDBACK_ERROR",
+      networkErrorMessage: "Network error fetching feedback history",
+    }
+  );
+}
+
+export async function fetchSarReport(
+  caseId: string,
+  baseUrl = "",
+  signal?: AbortSignal
+): Promise<SarReportEnvelope> {
+  return requestEnvelope<SarReportResponse>(
+    `${baseUrl}/cases/${encodeURIComponent(caseId)}/sar`,
+    {
+      signal,
+      fallbackCode: "FETCH_SAR_ERROR",
+      networkErrorMessage: "Network error fetching SAR report",
+    }
+  );
 }
 
 export async function fetchWorkbenchData(
