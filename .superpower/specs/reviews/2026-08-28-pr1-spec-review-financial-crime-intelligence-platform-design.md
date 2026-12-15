@@ -129,3 +129,6 @@ However, the review found:
 ---
 
 *Review produced by the `team-agent-orchestration` pass on 2026-08-28. Reviewer cards: `task_0001` (AML/ML), `task_0002` (systems/architecture), `task_0003` (product/governance & spec quality); consolidation by the orchestrator. All section references are to the PR-head spec on branch `docs/spec-remediation`.*
+
+
+

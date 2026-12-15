@@ -1,9 +1,9 @@
 # Financial Crime Intelligence Platform — Design Specification
 
-**Date:** 2026-08-27
-**Status:** Approved design / ready for implementation planning
-**Project type:** Research-grade AML detection + production-grade AI investigation platform
-**Primary domain:** Fiat banking Anti-Money Laundering (AML)
+**Date:** 2026-08-27  
+**Status:** Approved design / ready for implementation planning  
+**Project type:** Research-grade AML detection + production-grade AI investigation platform  
+**Primary domain:** Fiat banking Anti-Money Laundering (AML)  
 **Primary repository name:** `financial-crime-intelligence-platform`
 
 ---
@@ -1372,3 +1372,4 @@ These extensions must not be treated as V1 requirements.
 The intended portfolio/research description is:
 
 > Built a temporal heterogeneous graph intelligence platform for fiat-banking AML that combined supervised typology recognition with unsupervised graph novelty detection, real-time streaming risk scoring, evidence-grounded AI investigation, adversarial AML simulation, and analyst feedback.
+
