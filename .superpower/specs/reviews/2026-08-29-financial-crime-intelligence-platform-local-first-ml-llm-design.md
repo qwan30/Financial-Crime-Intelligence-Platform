@@ -1,10 +1,10 @@
 # Financial Crime Intelligence Platform — Local-First ML + Deep Trace + Evidence-Grounded LLM Investigation Design
 
-**Date:** 2026-08-29
-**Status:** Proposed design / pending user review
-**Supersedes:** Selected ML, investigation, UI, evaluation, and acceptance assumptions from `2026-08-27-financial-crime-intelligence-platform-design(6).md`
-**Project type:** Local-first AML engineering platform with optional scaled ML research and provider-based LLM investigation
-**Primary domain:** Fiat banking Anti-Money Laundering (AML)
+**Date:** 2026-08-29  
+**Status:** Proposed design / pending user review  
+**Supersedes:** Selected ML, investigation, UI, evaluation, and acceptance assumptions from `2026-08-27-financial-crime-intelligence-platform-design(6).md`  
+**Project type:** Local-first AML engineering platform with optional scaled ML research and provider-based LLM investigation  
+**Primary domain:** Fiat banking Anti-Money Laundering (AML)  
 **Primary repository name:** `financial-crime-intelligence-platform`
 
 ---
@@ -1362,19 +1362,19 @@ Stretch goal only.
 
 ### 30.1 Changed
 
-**Original:** static GNN, HGT, TGN, and custom hybrid are research acceptance requirements.
+**Original:** static GNN, HGT, TGN, and custom hybrid are research acceptance requirements.  
 **Revised:** only rules + lightweight supervised ML are mandatory; advanced graph ML is optional and evidence-gated.
 
-**Original:** suspicious-subgraph discovery is one subsystem after model scoring.
+**Original:** suspicious-subgraph discovery is one subsystem after model scoring.  
 **Revised:** Deep Trace Engine becomes a first-class core service.
 
-**Original:** graph visualization is a major investigation UI component.
+**Original:** graph visualization is a major investigation UI component.  
 **Revised:** graph is a bounded semantic projection of a trace, synchronized with time/evidence, never an unrestricted graph dump.
 
-**Original:** AI investigation is full-featured but less explicit about provider architecture.
+**Original:** AI investigation is full-featured but less explicit about provider architecture.  
 **Revised:** foundation models are API-based, provider-neutral, tool-bounded, and explicitly non-authoritative.
 
-**Original:** evidence supports AI grounding.
+**Original:** evidence supports AI grounding.  
 **Revised:** evidence also supports trace inclusion, mitigating explanations, agent validation, and investigation replay.
 
 ### 30.2 Preserved
@@ -1479,50 +1479,50 @@ These references inform the revised design; they are not automatically claimed a
 
 ### AML graph and tracing
 
-1. **FlowScope: Spotting Money Laundering Based on Graphs** — AAAI 2020
-   https://ojs.aaai.org/index.php/AAAI/article/view/5906
+1. **FlowScope: Spotting Money Laundering Based on Graphs** — AAAI 2020  
+   https://ojs.aaai.org/index.php/AAAI/article/view/5906  
    Relevance: complete source-to-destination money-flow detection and scalable graph formulation.
 
-2. **Realistic Synthetic Financial Transactions for Anti-Money Laundering Models** — NeurIPS 2023 Datasets & Benchmarks
-   https://proceedings.neurips.cc/paper_files/paper/2023/hash/5f38404edff6f3f642d6fa5892479c42-Abstract-Datasets_and_Benchmarks.html
+2. **Realistic Synthetic Financial Transactions for Anti-Money Laundering Models** — NeurIPS 2023 Datasets & Benchmarks  
+   https://proceedings.neurips.cc/paper_files/paper/2023/hash/5f38404edff6f3f642d6fa5892479c42-Abstract-Datasets_and_Benchmarks.html  
    Relevance: public synthetic AML datasets, complete labels, scalable benchmarking context.
 
-3. **IBM AMLSim**
-   https://github.com/IBM/AMLSim
+3. **IBM AMLSim**  
+   https://github.com/IBM/AMLSim  
    Relevance: controllable synthetic laundering scenarios for graph/algorithm stress testing.
 
 ### LLM and AML
 
-4. **Exploring the In-Context Learning Capabilities of LLMs for Money Laundering Detection in Financial Graphs** — 2025
-   https://arxiv.org/abs/2507.14785
+4. **Exploring the In-Context Learning Capabilities of LLMs for Money Laundering Detection in Financial Graphs** — 2025  
+   https://arxiv.org/abs/2507.14785  
    Relevance: localized k-hop financial subgraphs serialized for LLM reasoning; useful baseline to go beyond with tool-based investigation.
 
-5. **Explainable AML Triage with LLMs: Evidence Retrieval and Counterfactual Checks** — 2026 preprint
-   https://arxiv.org/abs/2604.19755
+5. **Explainable AML Triage with LLMs: Evidence Retrieval and Counterfactual Checks** — 2026 preprint  
+   https://arxiv.org/abs/2604.19755  
    Relevance: evidence bundles, explicit citations, supporting/contradictory/missing evidence, counterfactual validation.
 
 ### Agent engineering
 
-6. **OpenAI — A Practical Guide to Building Agents**
-   https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/
+6. **OpenAI — A Practical Guide to Building Agents**  
+   https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/  
    Relevance: agents as model + tools + instructions, standardized tools, layered guardrails, human escalation.
 
-7. **OpenAI Agents SDK**
-   https://openai.github.io/openai-agents-python/
+7. **OpenAI Agents SDK**  
+   https://openai.github.io/openai-agents-python/  
    Relevance: function tools, structured schemas, guardrails, sessions, human-in-the-loop, tracing.
 
-8. **LangGraph Persistence**
-   https://docs.langchain.com/oss/python/langgraph/persistence
+8. **LangGraph Persistence**  
+   https://docs.langchain.com/oss/python/langgraph/persistence  
    Relevance: checkpoints, human-in-the-loop, replay/time-travel debugging, fault tolerance.
 
-9. **Neo4j GraphRAG for Python**
-   https://neo4j.com/docs/neo4j-graphrag-python/current/
+9. **Neo4j GraphRAG for Python**  
+   https://neo4j.com/docs/neo4j-graphrag-python/current/  
    Relevance: graph/document retrieval and tool-based retrieval patterns; not used as the primary transaction tracing engine.
 
 ### Security
 
-10. **OWASP Top 10 for LLM Applications / GenAI project resources**
-    https://genai.owasp.org/llm-top-10/
+10. **OWASP Top 10 for LLM Applications / GenAI project resources**  
+    https://genai.owasp.org/llm-top-10/  
     Relevance: prompt injection, sensitive information disclosure, improper output handling, excessive agency, vector/embedding risks, unbounded consumption.
 
 ---

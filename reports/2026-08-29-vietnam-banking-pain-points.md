@@ -1,8 +1,8 @@
 # Pain point ngân hàng Việt Nam và cơ hội sản phẩm thực dụng
 
-**Ngày:** 29/08/2026
-**Phạm vi:** Việt Nam, bằng chứng chủ yếu giai đoạn 2024–2026
-**Đối tượng:** khách hàng cá nhân, hộ kinh doanh/SME, nhân viên vận hành và tuân thủ ngân hàng
+**Ngày:** 29/08/2026  
+**Phạm vi:** Việt Nam, bằng chứng chủ yếu giai đoạn 2024–2026  
+**Đối tượng:** khách hàng cá nhân, hộ kinh doanh/SME, nhân viên vận hành và tuân thủ ngân hàng  
 **Mục tiêu:** chọn vấn đề có người dùng thật, giải pháp tối thiểu có thể kiểm chứng bởi một nhóm nhỏ; không đề xuất sản phẩm cho vay, tư vấn thuế/pháp lý hay quyết định AML tự động.
 
 ## Kết luận điều hành

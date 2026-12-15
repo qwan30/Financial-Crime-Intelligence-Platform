@@ -1,9 +1,9 @@
 # Financial Crime Intelligence Platform — Specification Review
 
-**Review date:** 2026-08-28
-**Pull request:** `qwan30/Financial-Crime-Intelligence-Platform#1`
-**Reviewed head SHA:** `e25fb446899c0cb9478f9b605bfe470159fed29f`
-**Reviewed file:** `.superpower/specs/2026-08-27-financial-crime-intelligence-platform-design.md`
+**Review date:** 2026-08-28  
+**Pull request:** `qwan30/Financial-Crime-Intelligence-Platform#1`  
+**Reviewed head SHA:** `e25fb446899c0cb9478f9b605bfe470159fed29f`  
+**Reviewed file:** `.superpower/specs/2026-08-27-financial-crime-intelligence-platform-design.md`  
 **Review scope:** specification correctness, internal consistency, data/ML isolation, streaming/replay correctness, evidence/case semantics, security/authorization, governance, release truth, and implementation ordering.
 
 ## Overall verdict
