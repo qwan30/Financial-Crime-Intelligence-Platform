@@ -548,3 +548,77 @@ def test_durable_quarantine_store_concurrent_appends(tmp_path: Path) -> None:
     assert len(persisted) == 50
     persisted_offsets = {r.offset for r in persisted}
     assert persisted_offsets == set(range(50))
+
+
+@pytest.mark.parametrize(
+    "unsafe_topic",
+    [
+        "../escape",
+        "..\\escape",
+        "nested/topic",
+        "nested\\topic",
+        "..",
+        ".",
+        "foo..bar",
+        "topic with spaces",
+        "topic$bad",
+    ],
+)
+def test_topic_path_traversal_rejected(tmp_path: Path, unsafe_topic: str) -> None:
+    now = datetime(2026, 9, 2, 12, 0, 0, tzinfo=UTC)
+    valid_hash = "a" * 64
+
+    with pytest.raises(ValidationError):
+        BrokerRecord(
+            topic=unsafe_topic,
+            partition=0,
+            offset=0,
+            payload=b"{}",
+            timestamp=now,
+        )
+
+    with pytest.raises(ValidationError):
+        QuarantinedRecord(
+            topic=unsafe_topic,
+            partition=0,
+            offset=0,
+            reason="INVALID_SCHEMA",
+            payload_hash=valid_hash,
+            quarantined_at=now,
+        )
+
+    quarantine_dir = tmp_path / "quarantine"
+    store = DurableFileQuarantineStore(storage_dir=quarantine_dir)
+
+    with pytest.raises(ValueError):
+        store.get_records(unsafe_topic, 0)
+
+    bypassed_record = QuarantinedRecord.model_construct(
+        topic=unsafe_topic,
+        partition=0,
+        offset=0,
+        reason="INVALID_SCHEMA",
+        payload_hash=valid_hash,
+        quarantined_at=now,
+    )
+    with pytest.raises(ValueError):
+        store.append(bypassed_record)
+
+    assert list(quarantine_dir.iterdir()) == []
+    assert [p for p in tmp_path.iterdir() if p != quarantine_dir] == []
+
+
+def test_valid_punctuated_topic_allowed(tmp_path: Path) -> None:
+    now = datetime(2026, 9, 2, 12, 0, 0, tzinfo=UTC)
+    topic = "aml.transactions_v1-prod"
+    rec = QuarantinedRecord(
+        topic=topic,
+        partition=2,
+        offset=7,
+        reason="INVALID_SCHEMA",
+        payload_hash="b" * 64,
+        quarantined_at=now,
+    )
+    store = DurableFileQuarantineStore(storage_dir=tmp_path)
+    store.append(rec)
+    assert store.get_records(topic, 2) == [rec]

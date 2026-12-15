@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchData } from "./api";
 import { CaseWorkspace } from "./CaseWorkspace";
 
@@ -30,6 +30,12 @@ vi.mock("cytoscape", () => {
 });
 
 describe("CaseWorkspace", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
   const mockWorkbenchData: WorkbenchData = {
     case: {
       caseId: "case_alpha",
@@ -241,22 +247,18 @@ describe("CaseWorkspace", () => {
       />
     );
 
-    // Enter Analyst ID
     const analystInput = screen.getByLabelText(/Mã điều tra viên/);
     await user.type(analystInput, "analyst_senior_42");
 
-    // Select disposition
     const dispositionSelect = screen.getByLabelText(/Kết luận xử lý/);
     await user.selectOptions(dispositionSelect, "ESCALATE");
 
-    // Rationale
     const reasonTextarea = screen.getByLabelText(/Lý do đánh giá/);
     await user.type(
       reasonTextarea,
       "Escalating to Senior Compliance due to overseas wire velocity."
     );
 
-    // Submit
     const submitBtn = screen.getByRole("button", {
       name: "Gửi đánh giá vụ án",
     });
@@ -328,5 +330,85 @@ describe("CaseWorkspace", () => {
     expect(screen.getByText("GHIM SAR")).toBeInTheDocument();
     expect(screen.getByText("ĐTV: analyst_01")).toBeInTheDocument();
     expect(screen.getByText("SHELL_CORP")).toBeInTheDocument();
+  });
+
+  it("shows accessible inline error notice on pin failure without calling window.alert and supports dismissal", async () => {
+    const user = userEvent.setup();
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          error: { code: "PIN_REJECTED", message: "Không thể ghi nhận ghim" },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    try {
+      render(<CaseWorkspace workbenchData={mockWorkbenchData} />);
+
+      await user.type(screen.getByLabelText(/Mã điều tra viên/), "analyst_01");
+      await user.click(screen.getByText(/edge-1: node_seed/));
+      await user.click(screen.getByTestId("pin-toggle-btn"));
+
+      const notice = await screen.findByTestId("workspace-notice");
+      expect(notice).toHaveAttribute("role", "alert");
+      expect(notice).toHaveTextContent("Lỗi khi cập nhật ghim SAR: Không thể ghi nhận ghim");
+      expect(alertSpy).not.toHaveBeenCalled();
+
+      await user.click(within(notice).getByRole("button", { name: /Đóng thông báo/i }));
+      expect(screen.queryByTestId("workspace-notice")).not.toBeInTheDocument();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it("shows accessible inline status notice on 3-hop expansion limit and error notice on expand failure", async () => {
+    const user = userEvent.setup();
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: mockWorkbenchData.trace,
+            error: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response("<html>502 Bad Gateway</html>", {
+          status: 502,
+          statusText: "Bad Gateway",
+          headers: { "Content-Type": "text/html" },
+        })
+      );
+
+    try {
+      render(<CaseWorkspace workbenchData={mockWorkbenchData} />);
+
+      await user.click(screen.getByText(/Cong ty ABC \(COMPANY\)/));
+      await user.click(screen.getByRole("button", { name: "Mở rộng Hop" }));
+
+      const limitNotice = await screen.findByTestId("workspace-notice");
+      expect(limitNotice).toHaveAttribute("role", "status");
+      expect(limitNotice).toHaveTextContent("Không còn giao dịch trong phạm vi 3 hop");
+      expect(alertSpy).not.toHaveBeenCalled();
+
+      await user.click(within(limitNotice).getByRole("button", { name: /Đóng thông báo/i }));
+      expect(screen.queryByTestId("workspace-notice")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Mở rộng Hop" }));
+      const errNotice = await screen.findByTestId("workspace-notice");
+      expect(errNotice).toHaveAttribute("role", "alert");
+      expect(errNotice).toHaveTextContent(/Mở rộng Hop thất bại: HTTP 502/);
+      expect(alertSpy).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
   });
 });

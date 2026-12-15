@@ -18,7 +18,12 @@ dependencies = [
   "sqlalchemy>=2.0",
   "alembic>=1.13",
   "psycopg[binary]>=3.2,<4",
+  "numpy>=2.0,<3",
+  "scipy>=1.14,<2",
 ]
+
+[project.scripts]
+fincrime = "fincrime.cli:main"
 
 [dependency-groups]
 dev = ["hatchling==1.27.0", "pytest>=8.3,<9", "ruff>=0.11,<1", "mypy>=1.15,<2"]
@@ -45,7 +50,7 @@ target-version = "py312"
 [tool.mypy]
 python_version = "3.12"
 strict = true
-packages = ["fincrime", "apps"]
+packages = ["fincrime", "apps", "research"]
 
 [[tool.mypy.overrides]]
 module = ["torch.*", "torch_geometric.*"]

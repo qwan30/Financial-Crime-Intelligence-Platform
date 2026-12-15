@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 import logging
+import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 
@@ -14,6 +18,7 @@ from fincrime.agent.settings import BudgetExceededError, DeepSeekSettings
 from fincrime.agent.tools import (
     GraphRepository,
     ReferentialIntegrityError,
+    TraceGraphResult,
     get_fund_trace,
     get_mitigating_evidence,
     get_supporting_evidence,
@@ -66,11 +71,121 @@ class InvestigationHypothesis(BaseModel):
     model_version: str | None = None
 
 
+_ISO_DATETIME_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"
+)
+_SLASH_DATE_RE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+_CLOCK_TIME_RE = re.compile(r"(?:[+-])?\b\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b")
+_HEX_DIGEST_RE = re.compile(r"\b[0-9a-fA-F]{16,}\b")
+_ALNUM_ID_SEP_RE = re.compile(
+    r"\b(?=[A-Za-z0-9_\-:]*[A-Za-z])(?=[A-Za-z0-9_\-:]*\d)[A-Za-z0-9]+(?:[-_:][A-Za-z0-9]+)+\b"
+)
+_CURRENCY_ATTACHED_RE = re.compile(r"\b(USD|VND|EUR|GBP|SGD|JPY|CNY)(\d)", re.IGNORECASE)
+_ALNUM_PREFIX_ID_RE = re.compile(r"\b[A-Za-z]+\d+[A-Za-z0-9]*\b")
+_LABELED_ENTITY_ID_RE = re.compile(
+    r"\b(?:account|acc|acct|node|entity|case|seed|tx|txn|ev|id|tài\s+khoản)\s*#?\s*\d+\b"
+    r"(?!\s*(?:VND|USD|EUR|GBP|k|m|b|triệu|tỷ)\b)",
+    re.IGNORECASE,
+)
+_PERCENTAGE_RE = re.compile(r"\b\d+(?:\.\d+)?\s*%")
+_AMOUNT_TOKEN_RE = re.compile(
+    r"(?P<curr_pre>[$₫€£¥]|(?<![A-Za-z0-9_])(?:USD|VND|EUR|GBP|SGD|JPY|CNY)\s+)?"
+    r"(?<![A-Za-z0-9_.])"
+    r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3}){2,}|\d+(?:\.\d+)?)"
+    r"(?:\s*(?P<unit>k|m|b|triệu|tỷ)\b)?"
+    r"(?:\s*(?P<curr_post>VND|USD|EUR|GBP|SGD|JPY|CNY|đ|₫)\b)?"
+    r"(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+_UNIT_MULTIPLIERS: dict[str, float] = {
+    "k": 1_000.0,
+    "m": 1_000_000.0,
+    "triệu": 1_000_000.0,
+    "b": 1_000_000_000.0,
+    "tỷ": 1_000_000_000.0,
+}
+
+
+def _sanitize_for_numeric_extraction(text: str) -> str:
+    cleaned = _ISO_DATETIME_RE.sub(" ", text)
+    cleaned = _SLASH_DATE_RE.sub(" ", cleaned)
+    cleaned = _CLOCK_TIME_RE.sub(" ", cleaned)
+    cleaned = _HEX_DIGEST_RE.sub(" ", cleaned)
+    cleaned = _ALNUM_ID_SEP_RE.sub(" ", cleaned)
+    cleaned = _CURRENCY_ATTACHED_RE.sub(r"\1 \2", cleaned)
+    cleaned = _ALNUM_PREFIX_ID_RE.sub(" ", cleaned)
+    cleaned = _LABELED_ENTITY_ID_RE.sub(" ", cleaned)
+    cleaned = _PERCENTAGE_RE.sub(" ", cleaned)
+    return cleaned
+
+
+def _extract_numeric_amounts(text: str, *, min_value: float) -> list[float]:
+    cleaned = _sanitize_for_numeric_extraction(text)
+    amounts: list[float] = []
+    for match in _AMOUNT_TOKEN_RE.finditer(cleaned):
+        raw_num = match.group("num")
+        unit_raw = match.group("unit")
+        has_currency = bool(match.group("curr_pre") or match.group("curr_post"))
+        has_comma = "," in raw_num
+        has_multi_dot = raw_num.count(".") >= 2
+        has_single_dot = raw_num.count(".") == 1
+
+        if (
+            not has_currency
+            and not has_comma
+            and not has_multi_dot
+            and not has_single_dot
+            and unit_raw is None
+            and len(raw_num) == 4
+            and 1990 <= int(raw_num) <= 2100
+        ):
+            continue
+
+        if has_multi_dot:
+            base_val = float(raw_num.replace(".", ""))
+        else:
+            base_val = float(raw_num.replace(",", ""))
+
+        multiplier = _UNIT_MULTIPLIERS[unit_raw.lower()] if unit_raw is not None else 1.0
+        value = base_val * multiplier
+        if value >= min_value:
+            amounts.append(value)
+    return amounts
+
+
+def is_claim_numerically_grounded(
+    claim_text: str,
+    cited_items: Sequence[EvidenceItem],
+) -> bool:
+    claim_amounts = _extract_numeric_amounts(claim_text, min_value=1000.0)
+    if not claim_amounts:
+        return True
+
+    per_item_amounts = [
+        _extract_numeric_amounts(item.payload_summary, min_value=100.0) for item in cited_items
+    ]
+    evidence_amounts = [val for sublist in per_item_amounts for val in sublist]
+    if not evidence_amounts:
+        return True
+
+    candidate_targets = list(evidence_amounts)
+    if len(cited_items) > 1 and all(len(sub) == 1 for sub in per_item_amounts):
+        candidate_targets.append(sum(sub[0] for sub in per_item_amounts))
+
+    for claim_val in claim_amounts:
+        if not any(
+            abs(claim_val - ev_val) <= 0.01 * max(abs(ev_val), 1.0) for ev_val in candidate_targets
+        ):
+            return False
+    return True
+
+
 def construct_investigator_prompt(
     case: CaseSnapshot,
     evidence: list[EvidenceItem],
     *,
     pinned_evidence_ids: tuple[str, ...] = (),
+    trace: TraceGraphResult | None = None,
 ) -> str:
     evidence_lines = [
         f"- [{e.evidence_id}] ({e.polarity.value}): {e.payload_summary}" for e in evidence
@@ -88,6 +203,16 @@ def construct_investigator_prompt(
     if pinned_evidence_ids:
         parts.append(pinned_line)
     parts.append(policy_line)
+    if trace is not None and trace.edges:
+        trace_lines = [
+            f"- {edge.edge_id}: {edge.source} -> {edge.target} "
+            f"(amount={edge.flow_amount}, confidence={edge.identity_confidence})"
+            for edge in trace.edges
+        ]
+        parts.append(
+            f"Fund Trace Topology (nodes={len(trace.nodes)}, edges={len(trace.edges)}, "
+            f"hops={trace.total_hops}, truncated={trace.is_truncated}):\n" + "\n".join(trace_lines)
+        )
     parts.append("Evidence Items:\n" + "\n".join(evidence_lines))
     parts.append("Generate JSON matching RawHypothesisOutput.")
     return "\n".join(parts)
@@ -104,7 +229,6 @@ def investigate_case_workflow(
     case_snapshot: CaseSnapshot | None = None,
     pinned_evidence_ids: tuple[str, ...] = (),
 ) -> InvestigationHypothesis:
-    # 1. Load trusted case
     case = case_snapshot or case_service.get(case_id)
     if pinned_evidence_ids and not set(pinned_evidence_ids).issubset(set(case.evidence_ids)):
         raise ValueError("Pinned evidence IDs must belong to the case snapshot")
@@ -112,7 +236,6 @@ def investigate_case_workflow(
     hypo_id = f"hypo-{uuid.uuid4().hex[:12]}"
     active_settings = settings or DeepSeekSettings()
 
-    # 2. Check sufficiency immediately (before graph/evidence calls)
     if len(case.evidence_ids) == 0:
         return InvestigationHypothesis(
             hypothesis_id=hypo_id,
@@ -124,7 +247,6 @@ def investigate_case_workflow(
             model_version=None,
         )
 
-    # 3. Check LLM_OFF mode immediately
     if active_settings.api_key is None or deepseek_provider is None:
         return InvestigationHypothesis(
             hypothesis_id=hypo_id,
@@ -136,7 +258,6 @@ def investigate_case_workflow(
             model_version=None,
         )
 
-    # 4. Retrieve evidence and trace
     if case_snapshot is not None or pinned_evidence_ids:
         all_items = evidence_store.get_many(case.evidence_ids)
         item_map = {item.evidence_id: item for item in all_items}
@@ -154,15 +275,7 @@ def investigate_case_workflow(
 
         seen_ids: set[str] = set()
         ordered_evidence: list[EvidenceItem] = []
-        for item in pinned_items:
-            if item.evidence_id not in seen_ids:
-                seen_ids.add(item.evidence_id)
-                ordered_evidence.append(item)
-        for item in mitigating_items:
-            if item.evidence_id not in seen_ids:
-                seen_ids.add(item.evidence_id)
-                ordered_evidence.append(item)
-        for item in supporting_items:
+        for item in (*pinned_items, *mitigating_items, *supporting_items):
             if item.evidence_id not in seen_ids:
                 seen_ids.add(item.evidence_id)
                 ordered_evidence.append(item)
@@ -171,16 +284,24 @@ def investigate_case_workflow(
         mitigating = get_mitigating_evidence(case_id, case_service, evidence_store)
         ordered_evidence = supporting + mitigating
 
+    trace_result: TraceGraphResult | None = None
     try:
-        get_fund_trace(case_id, case_service, graph_repo)
+        if case_snapshot is not None:
+            trace_result = graph_repo.get_subgraph_by_edge_ids(
+                edge_ids=case.trace_edge_ids,
+                seed_entity=case.seed_entity,
+            )
+        else:
+            trace_result = get_fund_trace(case_id, case_service, graph_repo)
     except (ReferentialIntegrityError, ValueError) as exc:
         logger.debug("Trace lookup skipped or failed for case %s: %s", case_id, exc)
 
-    # 5. Build prompt with trusted evidence summaries
     prompt = construct_investigator_prompt(
-        case, ordered_evidence, pinned_evidence_ids=pinned_evidence_ids
+        case,
+        ordered_evidence,
+        pinned_evidence_ids=pinned_evidence_ids,
+        trace=trace_result,
     )
-    # 6. Execute budgeted AI call
     try:
         raw_output = deepseek_provider.generate_hypothesis(case_id, prompt)
     except BudgetExceededError:
@@ -214,12 +335,11 @@ def investigate_case_workflow(
             model_version=active_settings.model_name,
         )
 
-    # 7. Validate citations and claims against evidence supplied in prompt
-    allowed_ids = {e.evidence_id for e in ordered_evidence}
+    evidence_by_id = {e.evidence_id: e for e in ordered_evidence}
+    allowed_ids = set(evidence_by_id)
     valid_claims: list[MaterialClaim] = []
 
     for claim in raw_output.claims:
-        # Citation rule: non-empty citations, all in allowed_ids
         if len(claim.cited_evidence_ids) == 0 or not set(claim.cited_evidence_ids).issubset(
             allowed_ids
         ):
@@ -228,6 +348,17 @@ def investigate_case_workflow(
                 case_id=case_id,
                 status=HypothesisStatus.AI_INVALID_OUTPUT,
                 summary="AI hypothesis cited unauthorized or empty evidence",
+                claims=(),
+                generated_at=now,
+                model_version=active_settings.model_name,
+            )
+        cited_items = [evidence_by_id[eid] for eid in claim.cited_evidence_ids]
+        if not is_claim_numerically_grounded(claim.claim_text, cited_items):
+            return InvestigationHypothesis(
+                hypothesis_id=hypo_id,
+                case_id=case_id,
+                status=HypothesisStatus.AI_INVALID_OUTPUT,
+                summary="AI hypothesis claim contains ungrounded numeric figure",
                 claims=(),
                 generated_at=now,
                 model_version=active_settings.model_name,

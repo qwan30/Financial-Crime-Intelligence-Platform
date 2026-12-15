@@ -11,7 +11,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ─── TẦNG 1: KIỂM TRA NHANH & LINT/TYPES ───
   quality-gate:
     name: Code Quality (Format, Lint, Types)
     runs-on: ubuntu-latest
@@ -28,17 +27,14 @@ jobs:
       - name: Run code quality checks
         run: |
           if [ -f "pyproject.toml" ]; then
-            uv run ruff format --check src tests
-            uv run ruff check .
-            if [ -d "src" ]; then
-              uv run mypy src
-            fi
+            uv run ruff format --check src apps research tests migrations
+            uv run ruff check src apps research tests migrations
+            uv run mypy src apps research migrations
           else
             echo "No pyproject.toml yet - running git diff checks per AGENTS.md"
             git diff --check
           fi
 
-  # ─── TẦNG 2: KIỂM THỬ ĐỘC LẬP (Unit & Integration) ───
   test-suite:
     name: Test Suite (Unit & Integration)
     needs: quality-gate
@@ -53,18 +49,60 @@ jobs:
           version: "latest"
           enable-cache: true
 
-      - name: Run Pytest (Unit & Integration)
+      - name: Run Pytest with JUnit XML Receipt
         run: |
           if [ -f "pyproject.toml" ] && [ -d "tests" ]; then
-            uv run --all-groups pytest -q --tb=short
+            uv run --all-groups pytest -q --tb=short --junitxml=pytest-report.xml
+            uv run --no-sync python -c "from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; assert verify_junit_xml_receipt(Path('pytest-report.xml')), 'JUnit XML receipt verification failed'"
           else
             echo "Tests directory or pyproject.toml not present yet, skipping pytest."
           fi
 
-  # ─── TẦNG 3: BUILD PACKAGES & FRONTEND ───
+      - name: Upload JUnit XML Receipt
+        if: always() && hashFiles('pytest-report.xml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-junit-receipt
+          path: pytest-report.xml
+
+  postgres-integration:
+    name: PostgreSQL 17 Integration Tests
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: fincrime
+          POSTGRES_USER: fincrime
+          POSTGRES_PASSWORD: fincrime_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U fincrime -d fincrime"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Run PostgreSQL Canvas Integration Suite
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://fincrime:fincrime_ci@127.0.0.1:5432/fincrime
+        run: |
+          uv run --all-groups pytest tests/cases/test_postgres_canvas.py -q --tb=short --junitxml=pytest-postgres-report.xml
+          uv run --no-sync python -c "import xml.etree.ElementTree as ET; from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; p = Path('pytest-postgres-report.xml'); assert verify_junit_xml_receipt(p); root = ET.fromstring(p.read_text(encoding='utf-8')); skipped = sum(int(s.attrib.get('skipped', '0')) for s in ([root] if root.tag == 'testsuite' else root.findall('testsuite'))); assert skipped == 0, f'Expected 0 skipped postgres tests, got {skipped}'"
+
   build-gate:
     name: Build Verification
-    needs: test-suite
+    needs: [test-suite, postgres-integration]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

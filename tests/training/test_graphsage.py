@@ -112,3 +112,38 @@ def test_invalid_batch_size_fails_validation(invalid_batch_size: int) -> None:
         build_neighbor_loader(
             data, torch.tensor([0], dtype=torch.int64), batch_size=invalid_batch_size
         )
+
+
+def test_train_graphsage_epoch_persists_optimizer_state_across_epochs() -> None:
+    data = Data(
+        x=torch.tensor([[0.0], [0.2], [0.8], [1.0]], dtype=torch.float32),
+        edge_index=torch.tensor([[0, 1, 2], [1, 2, 3]], dtype=torch.int64),
+        y=torch.tensor([0, 0, 1, 1], dtype=torch.int64),
+        train_mask=torch.tensor([True, True, True, True], dtype=torch.bool),
+    )
+
+    torch.manual_seed(123)
+    stateful_model = GraphSAGEDetector(in_channels=1, hidden_channels=8)
+    optimizer = torch.optim.Adam(stateful_model.parameters(), lr=0.05)
+    stateful_losses = [
+        train_graphsage_epoch(stateful_model, data, learning_rate=0.05, optimizer=optimizer)
+        for _ in range(3)
+    ]
+
+    assert all(math.isfinite(val) for val in stateful_losses)
+    assert len(optimizer.state) > 0
+    for param_state in optimizer.state.values():
+        step_val = param_state["step"]
+        step_int = int(step_val.item()) if isinstance(step_val, torch.Tensor) else int(step_val)
+        assert step_int == 3
+        assert "exp_avg" in param_state
+        assert "exp_avg_sq" in param_state
+
+    torch.manual_seed(123)
+    stateless_model = GraphSAGEDetector(in_channels=1, hidden_channels=8)
+    stateless_losses = [
+        train_graphsage_epoch(stateless_model, data, learning_rate=0.05) for _ in range(3)
+    ]
+
+    assert stateful_losses[0] == pytest.approx(stateless_losses[0])
+    assert stateful_losses[2] != pytest.approx(stateless_losses[2])

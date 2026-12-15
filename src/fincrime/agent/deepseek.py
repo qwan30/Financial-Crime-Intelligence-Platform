@@ -38,13 +38,9 @@ class GuardedDeepSeekProvider:
         if self._settings.api_key is None or self._settings.api_key.get_secret_value() == "":
             raise AIProviderError("AI provider disabled (LLM_OFF mode)")
 
-        # 1. Atomic reservation (raises BudgetExceededError on limit reach)
         token = self._budget_controller.reserve(case_id=case_id, prompt=prompt)
-
-        # 2. Mark dispatched
         self._budget_controller.mark_dispatched(token)
 
-        # 3. HTTP Request
         url = f"{self._settings.api_base_url.rstrip('/')}/chat/completions"
         headers = {
             "Authorization": f"Bearer {self._settings.api_key.get_secret_value()}",
@@ -57,7 +53,8 @@ class GuardedDeepSeekProvider:
             "response_format": {"type": "json_object"},
         }
 
-        client = self._client or httpx.Client()
+        owns_client = self._client is None
+        client = self._client if self._client is not None else httpx.Client()
         try:
             resp = client.post(
                 url,
@@ -68,15 +65,16 @@ class GuardedDeepSeekProvider:
             resp.raise_for_status()
             resp_data = resp.json()
         except (httpx.HTTPError, json.JSONDecodeError) as e:
-            # Retain conservative reservation on transport/timeout failure
             self._budget_controller.reconcile(
                 token,
                 actual_input=token.reserved_input,
                 actual_output=token.reserved_output,
             )
             raise AIProviderError(f"AI provider request failed or timed out: API error: {e}") from e
+        finally:
+            if owns_client:
+                client.close()
 
-        # 4. Successful HTTP call -> Reconcile actual tokens safely (rejecting booleans/strings/negatives/zeros)
         usage = resp_data.get("usage")
         if isinstance(usage, dict):
             raw_in = usage.get("prompt_tokens")
@@ -93,7 +91,6 @@ class GuardedDeepSeekProvider:
 
         self._budget_controller.reconcile(token, actual_input=actual_in, actual_output=actual_out)
 
-        # 5. Parse structured output
         try:
             choices = resp_data.get("choices", [])
             if not choices or not isinstance(choices, list):

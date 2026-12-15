@@ -65,13 +65,11 @@ export type ForensicCanvasProps = {
   trace: TraceGraphResponse;
   view: ViewState;
   projection: Projection;
-  clusters: ClusterProjection;
   pinnedEdgeIds: ReadonlySet<string>;
   pendingPinEdgeId: string | null;
   onSelection: (selection: Selection) => void;
   onFocus: (nodeId: string | null) => void;
   onHiddenFlow: (nodeId: string) => void;
-  onToggleCluster: (clusterId: string) => void;
   actionsRef: React.RefObject<CanvasActions | null>;
 };
 
@@ -80,13 +78,11 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
   trace,
   view,
   projection,
-  clusters: _clusters,
   pinnedEdgeIds,
   pendingPinEdgeId,
   onSelection,
   onFocus,
   onHiddenFlow,
-  onToggleCluster: _onToggleCluster,
   actionsRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -102,13 +98,11 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     Array<{ annotation: EdgeAnnotation; label: string; isPinned: boolean; edgeId: string }>
   >([]);
 
-  // Stable callback refs
   const onSelectionRef = useRef(onSelection);
   onSelectionRef.current = onSelection;
   const onFocusRef = useRef(onFocus);
   onFocusRef.current = onFocus;
 
-  // Compute card size for each node
   useEffect(() => {
     const map = new Map<string, { width: number; height: number }>();
     for (const node of trace.nodes) {
@@ -118,7 +112,6 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     setCardSizes(map);
   }, [trace.nodes, projection.amountHiddenByNode]);
 
-  // Derive layout item column for causal layout
   const getLayoutItem = useCallback(
     (node: TraceNodeResponse): LayoutItem => {
       let column: 0 | 1 | 2 | 3 = 1;
@@ -131,9 +124,7 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
       } else if (node.badge === "CASHOUT" || node.badge === "CRYPTO_OTC") {
         column = 3;
       } else {
-        // Untyped / context node
         const hop = trace.hopByNodeId[node.nodeId] ?? 1;
-        // Direct inbound only to seed goes to col 0
         const isInboundOnly =
           trace.edges.some((e) => e.source === node.nodeId) &&
           !trace.edges.some((e) => e.target === node.nodeId);
@@ -148,12 +139,10 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     [trace.edges, trace.hopByNodeId]
   );
 
-  // Focused elements
   const focused = useMemo(() => {
     return focusedElements(trace, projection.visibleEdgeIds, view.focusedNodeId);
   }, [trace, projection.visibleEdgeIds, view.focusedNodeId]);
 
-  // Update DOM annotations from Cytoscape rendered positions
   const updateAnnotations = useCallback(() => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -185,7 +174,6 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     }
     setRenderedNodes(nodesList);
 
-    // Candidates for visible edges
     const candidates: Array<{
       edgeId: string;
       anchor: Point;
@@ -245,7 +233,6 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     );
   }, [trace.nodes, trace.edges, cardSizes, projection.visibleEdgeIds, pinnedEdgeIds, pendingPinEdgeId]);
 
-  // Initialize Cytoscape
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -337,24 +324,20 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     };
   }, [caseId, updateAnnotations]);
 
-  // Sync elements and styles into Cytoscape
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || cardSizes.size === 0) return;
 
     cy.batch(() => {
-      // 1. Sync nodes
       const existingNodeIds = new Set(cy.nodes().map((n) => n.id()));
       const targetNodeIds = new Set(trace.nodes.map((n) => n.nodeId));
 
-      // Remove nodes not in trace
       for (const nid of existingNodeIds) {
         if (!targetNodeIds.has(nid)) {
           cy.remove(cy.getElementById(nid));
         }
       }
 
-      // Add or update nodes
       for (const node of trace.nodes) {
         const size = cardSizes.get(node.nodeId) ?? { width: 170, height: 52 };
         let cyNode = cy.getElementById(node.nodeId);
@@ -379,7 +362,6 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
         }
       }
 
-      // 2. Sync edges
       const existingEdgeIds = new Set(cy.edges().map((e) => e.id()));
       const targetEdgeIds = new Set(trace.edges.map((e) => e.edgeId));
 
@@ -424,7 +406,6 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
       }
     });
 
-    // 3. Apply positions if not yet placed
     const saved = readPositions(localStorage, caseId);
     let needsInitialPositions = false;
     cy.nodes().forEach((n) => {
@@ -462,7 +443,6 @@ export const ForensicCanvas: React.FC<ForensicCanvasProps> = ({
     updateAnnotations,
   ]);
 
-  // Actions implementation
   const fit = useCallback(() => {
     const cy = cyRef.current;
     if (!cy) return;

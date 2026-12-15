@@ -27,6 +27,10 @@ class CaseRepository(Protocol):
     def create(self, case: CaseSnapshot) -> CaseSnapshot: ...
     def get(self, case_id: str) -> CaseSnapshot: ...
     def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent: ...
+    def list_cases(
+        self, *, limit: int = 100, offset: int = 0
+    ) -> tuple[list[CaseSnapshot], int]: ...
+    def list_feedback(self, case_id: str) -> list[AnalystFeedbackEvent]: ...
 
 
 class InMemoryCaseRepository:
@@ -71,6 +75,26 @@ class InMemoryCaseRepository:
             self._feedback_bytes[event.event_id] = event_bytes
             return event
 
+    def list_cases(self, *, limit: int = 100, offset: int = 0) -> tuple[list[CaseSnapshot], int]:
+        if limit < 1:
+            raise ValueError(f"limit must be >= 1, got {limit}")
+        if offset < 0:
+            raise ValueError(f"offset must be >= 0, got {offset}")
+        with self._lock:
+            ordered = list(self._cases.values())
+        ordered.sort(key=lambda c: c.case_id)
+        ordered.sort(key=lambda c: c.created_at, reverse=True)
+        return ordered[offset : offset + limit], len(ordered)
+
+    def list_feedback(self, case_id: str) -> list[AnalystFeedbackEvent]:
+        with self._lock:
+            if case_id not in self._cases:
+                raise CaseNotFound(f"Case '{case_id}' not found.")
+            events = [fb for fb in self._feedback.values() if fb.case_id == case_id]
+        events.sort(key=lambda e: e.event_id)
+        events.sort(key=lambda e: e.created_at, reverse=True)
+        return events
+
 
 class CaseService:
     def __init__(
@@ -85,7 +109,6 @@ class CaseService:
         self, case: CaseSnapshot, evidence_store: EvidenceStore | None = None
     ) -> CaseSnapshot:
         store = evidence_store or self._evidence_store
-        # Revalidate that every evidence_id exists in EvidenceStore
         for eid in case.evidence_ids:
             store.get(eid)
 
@@ -96,3 +119,9 @@ class CaseService:
 
     def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
         return self._repo.append_feedback(event)
+
+    def list_cases(self, *, limit: int = 100, offset: int = 0) -> tuple[list[CaseSnapshot], int]:
+        return self._repo.list_cases(limit=limit, offset=offset)
+
+    def list_feedback(self, case_id: str) -> list[AnalystFeedbackEvent]:
+        return self._repo.list_feedback(case_id)

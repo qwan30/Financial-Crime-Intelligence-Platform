@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ from fincrime.monitoring.drift import PSIDriftResult, is_drift_detected
 
 _GIT_SHA_REGEX = re.compile(r"^[0-9a-f]{40}$")
 _HEX64_REGEX = re.compile(r"^[0-9a-f]{64}$")
+_FORBIDDEN_XML_DECL_REGEX = re.compile(r"<!\s*(doctype|entity|element|attlist)\b", re.IGNORECASE)
 
 MANDATORY_INVENTORIES: dict[str, tuple[str, ...]] = {
     "RESEARCH_RELEASE": (
@@ -59,6 +61,76 @@ def get_repo_git_sha() -> str:
     if not _GIT_SHA_REGEX.match(out):
         raise ValueError(f"Derived invalid git SHA from HEAD: '{out}'")
     return out
+
+
+def verify_junit_xml_receipt(xml_path: Path) -> bool:
+    """Safely parse a JUnit XML receipt, rejecting DTD/entity declarations, and verify passing tests."""
+    if not xml_path.exists() or not xml_path.is_file():
+        return False
+    try:
+        raw_text = xml_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+    if "\x00" in raw_text or _FORBIDDEN_XML_DECL_REGEX.search(raw_text) is not None:
+        return False
+
+    try:
+        parser = ET.XMLParser()
+        expat = getattr(parser, "parser", None)
+        if expat is not None:
+
+            def _forbid_dtd(*_args: object) -> None:
+                raise ET.ParseError("DTD and entity declarations are forbidden")
+
+            expat.StartDoctypeDeclHandler = _forbid_dtd
+            expat.EntityDeclHandler = _forbid_dtd
+            expat.UnparsedEntityDeclHandler = _forbid_dtd
+        parser.feed(raw_text)
+        root = parser.close()
+    except ET.ParseError:
+        return False
+
+    if root.tag == "testsuite":
+        suites = [root]
+    elif root.tag == "testsuites":
+        suites = list(root.findall("testsuite"))
+        if not suites:
+            if "tests" not in root.attrib:
+                return False
+            suites = [root]
+        else:
+            if "failures" in root.attrib and int(root.attrib["failures"]) != 0:
+                return False
+            if "errors" in root.attrib and int(root.attrib["errors"]) != 0:
+                return False
+            if "tests" in root.attrib and int(root.attrib["tests"]) <= 0:
+                return False
+    else:
+        return False
+
+    total_tests = 0
+    total_failures = 0
+    total_errors = 0
+
+    try:
+        for suite in suites:
+            if "tests" not in suite.attrib:
+                return False
+            tests = int(suite.attrib["tests"])
+            failures = int(suite.attrib.get("failures", "0"))
+            errors = int(suite.attrib.get("errors", "0"))
+            if tests < 0 or failures < 0 or errors < 0:
+                return False
+            if suite.find(".//failure") is not None or suite.find(".//error") is not None:
+                return False
+            total_tests += tests
+            total_failures += failures
+            total_errors += errors
+    except ValueError:
+        return False
+
+    return total_tests > 0 and total_failures == 0 and total_errors == 0
 
 
 class ReleaseManifest(BaseModel):
@@ -132,8 +204,12 @@ def build_release_manifest(
     tests_passed: bool,
     known_limitations: tuple[str, ...],
     sha_resolver: Callable[[], str] = get_repo_git_sha,
+    junit_xml_path: Path | None = None,
 ) -> ReleaseManifest:
     """Build a validated ReleaseManifest enforcing exact inventory matching and SHA hashing."""
+    if junit_xml_path is not None and not verify_junit_xml_receipt(junit_xml_path):
+        raise ValueError(f"Invalid or failing JUnit XML receipt at '{junit_xml_path}'")
+
     final_sha = sha_resolver().lower()
     if not _GIT_SHA_REGEX.match(final_sha):
         raise ValueError(
@@ -171,9 +247,13 @@ def verify_release_manifest(
     manifest: ReleaseManifest,
     artifacts: Mapping[str, Path],
     sha_resolver: Callable[[], str] = get_repo_git_sha,
+    junit_xml_path: Path | None = None,
 ) -> bool:
     """Verify that a ReleaseManifest matches disk artifacts, repository git SHA, tests, and drift bounds."""
     try:
+        if junit_xml_path is not None and not verify_junit_xml_receipt(junit_xml_path):
+            return False
+
         target_sha = sha_resolver().lower()
         if not _GIT_SHA_REGEX.match(target_sha):
             return False

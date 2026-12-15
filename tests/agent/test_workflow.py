@@ -24,6 +24,7 @@ from fincrime.agent.workflow import (
     HypothesisStatus,
     InvestigationHypothesis,
     InvestigatorWorkflow,
+    is_claim_numerically_grounded,
 )
 from fincrime.cases.models import CaseSnapshot
 from fincrime.cases.service import CaseService
@@ -114,10 +115,7 @@ def setup_test_environment(
     )
     controller = BudgetController(settings=settings)
 
-    if mock_handler is not None:
-        client = httpx.Client(transport=httpx.MockTransport(mock_handler))
-    else:
-        client = None
+    client = httpx.Client(transport=httpx.MockTransport(mock_handler)) if mock_handler else None
 
     provider = GuardedDeepSeekProvider(
         settings=settings,
@@ -136,13 +134,7 @@ def setup_test_environment(
     return workflow, case_service, evidence_store, graph_repo, controller
 
 
-# =========================================================================
-# 7-Row Failure-to-Status Transition Matrix Tests
-# =========================================================================
-
-
 def test_transition_matrix_row1_zero_evidence() -> None:
-    # Row 1: Zero evidence in case -> INSUFFICIENT_EVIDENCE
     evidence_store = EvidenceStore()
     case_service = CaseService(evidence_store=evidence_store)
     case = create_sample_case("case-empty-evidence", evidence_ids=(), trace_edge_ids=())
@@ -172,7 +164,6 @@ def test_transition_matrix_row1_zero_evidence() -> None:
 
 
 def test_transition_matrix_row2_llm_off_mode() -> None:
-    # Row 2: LLM_OFF / api_key is None -> AI_UNAVAILABLE
     workflow, _, _, _, _ = setup_test_environment(api_key=None)
 
     hypothesis = workflow.run("case-test-01")
@@ -183,7 +174,6 @@ def test_transition_matrix_row2_llm_off_mode() -> None:
 
 
 def test_transition_matrix_row3_budget_cap_exceeded() -> None:
-    # Row 3: Budget cap exceeded -> AI_UNAVAILABLE
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code=200, json={})
 
@@ -192,7 +182,6 @@ def test_transition_matrix_row3_budget_cap_exceeded() -> None:
         mock_handler=handler,
     )
 
-    # Exhaust budget for case-test-01
     controller.reserve("case-test-01", "Previous reservation")
 
     hypothesis = workflow.run("case-test-01")
@@ -202,7 +191,6 @@ def test_transition_matrix_row3_budget_cap_exceeded() -> None:
 
 
 def test_transition_matrix_row4_provider_transport_failure() -> None:
-    # Row 4: Provider transport/timeout failure -> AI_UNAVAILABLE
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("Network timed out", request=request)
 
@@ -215,7 +203,6 @@ def test_transition_matrix_row4_provider_transport_failure() -> None:
 
 
 def test_transition_matrix_row5_malformed_json_or_invalid_schema() -> None:
-    # Row 5: Malformed JSON or schema parse error -> AI_INVALID_OUTPUT
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             status_code=200,
@@ -234,7 +221,6 @@ def test_transition_matrix_row5_malformed_json_or_invalid_schema() -> None:
 
 
 def test_transition_matrix_row6_unauthorized_citation() -> None:
-    # Row 6: Claim cites unauthorized evidence (not in case.evidence_ids) -> AI_INVALID_OUTPUT
     raw_ai_output = {
         "summary": "Suspected layering across unknown accounts.",
         "claims": [
@@ -254,7 +240,6 @@ def test_transition_matrix_row6_unauthorized_citation() -> None:
             },
         )
 
-    # case-test-01 only has ("ev:001", "ev:002")
     workflow, _, _, _, _ = setup_test_environment(mock_handler=handler)
 
     hypothesis = workflow.run("case-test-01")
@@ -264,7 +249,6 @@ def test_transition_matrix_row6_unauthorized_citation() -> None:
 
 
 def test_transition_matrix_row7_all_claims_valid_success() -> None:
-    # Row 7: All claims have valid citations in case.evidence_ids -> HYPOTHESIS_GENERATED
     raw_ai_output = {
         "summary": "Coordinated fund movement matching classic structuring and layering pattern.",
         "claims": [
@@ -304,7 +288,6 @@ def test_transition_matrix_row7_all_claims_valid_success() -> None:
 
 
 def test_workflow_persistence_invariants() -> None:
-    # Invariant: AI hypotheses are strictly read-only and NEVER written to EvidenceStore or CaseService
     raw_ai_output = {
         "summary": "Hypothesis generated.",
         "claims": [
@@ -325,22 +308,17 @@ def test_workflow_persistence_invariants() -> None:
         )
 
     workflow, case_service, evidence_store, _, _ = setup_test_environment(mock_handler=handler)
-
-    # Initial evidence store count
     initial_store_items = len(evidence_store._items)
 
     hypothesis = workflow.run("case-test-01")
     assert hypothesis.status == HypothesisStatus.HYPOTHESIS_GENERATED
-
-    # Evidence store items must not have changed
     assert len(evidence_store._items) == initial_store_items
 
-    # Case snapshot disposition / attributes must not have changed
     case = case_service.get("case-test-01")
     assert case.evidence_ids == ("ev:001", "ev:002")
 
 
-def test_workflow_pinned_evidence_prompt_and_citations() -> None:
+def test_workflow_pinned_evidence_and_trace_prompt_and_citations() -> None:
     recorded_prompts: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -380,3 +358,190 @@ def test_workflow_pinned_evidence_prompt_and_citations() -> None:
     assert "Pinned transaction evidence IDs: ev:001" in prompt_text
     assert "Pinning is analyst attention, not proof of suspiciousness." in prompt_text
     assert "Do not assign risk scores, classifications, or dispositions." in prompt_text
+    assert "Fund Trace Topology (nodes=2, edges=1, hops=1, truncated=False):" in prompt_text
+    assert "- edge:001: account:seed:001 -> account:dest:002" in prompt_text
+
+
+def _make_summary_evidence(evidence_id: str, summary: str) -> EvidenceItem:
+    raw: dict[str, Any] = {
+        "evidence_id": evidence_id,
+        "category": EvidenceCategory.OBSERVED,
+        "source_reference": f"source:{evidence_id}",
+        "polarity": EvidencePolarity.SUPPORTING,
+        "snapshot_time": datetime(2026, 3, 1, 10, 0, 0, tzinfo=UTC),
+        "generation_method_version": "v1.0",
+        "confidence": 0.95,
+        "payload_summary": summary,
+    }
+    return EvidenceItem(**raw, integrity_hash=compute_sha256_hex(raw))
+
+
+def test_numeric_grounding_helper_unit_cases() -> None:
+    ev_100 = _make_summary_evidence("ev:100", "Observed transfer of 100 VND from mule to hub")
+    assert not is_claim_numerically_grounded(
+        "Entity moved 1,000,000,000 VND through shell account",
+        [ev_100],
+    )
+    assert not is_claim_numerically_grounded(
+        "Entity moved 1 tỷ VND through shell account",
+        [ev_100],
+    )
+
+    ev_140m = _make_summary_evidence(
+        "ev:140m",
+        "Chuyển 140000000 VND từ hub đến shell lúc 2026-09-08T09:12:00+07:00 (TXN-2026-8804)",
+    )
+    assert is_claim_numerically_grounded(
+        "Transfer of 140,000,000 VND recorded in 2026 on reference ev-1001 and tx-2000 for acc_9999",
+        [ev_140m],
+    )
+    assert is_claim_numerically_grounded(
+        "Khoản chuyển 140 triệu VND (140M) được ghi nhận tới tài khoản đích",
+        [ev_140m],
+    )
+    assert is_claim_numerically_grounded(
+        "Rounded figure of 141M VND within 1% shorthand tolerance",
+        [ev_140m],
+    )
+    assert not is_claim_numerically_grounded(
+        "Khoản chuyển 1.4 tỷ VND tới tài khoản đích",
+        [ev_140m],
+    )
+
+    ev_qualitative = _make_summary_evidence("ev:qual", "High velocity transfers across mule ring")
+    assert is_claim_numerically_grounded(
+        "Rapid structuring beneath 10k threshold across ev-1001 in 2025",
+        [ev_qualitative],
+    )
+
+    ev_pct_only = _make_summary_evidence("ev:pct", "Volume spike of 300% over 30-day baseline")
+    assert is_claim_numerically_grounded(
+        "Activity exceeded 10k baseline in 2026",
+        [ev_pct_only],
+    )
+
+    assert is_claim_numerically_grounded(
+        "Giao dịch chuyển 140.000.000 VND qua kênh chuyển nhanh",
+        [ev_140m],
+    )
+
+    ev_part_a = _make_summary_evidence("ev:a", "Inbound wire of 10,000 USD")
+    ev_part_b = _make_summary_evidence("ev:b", "Inbound wire of 15,000 USD")
+    assert is_claim_numerically_grounded(
+        "Combined inbound wires totaled 25,000 USD",
+        [ev_part_a, ev_part_b],
+    )
+
+
+def test_workflow_rejects_ungrounded_numeric_claim_claim_012() -> None:
+    ev_small = _make_summary_evidence("ev:small", "Single micro-transfer of 100 VND observed")
+    ev_mit = _make_summary_evidence("ev:mit", "Verified retail utility account")
+    evidence_store = EvidenceStore()
+    evidence_store.put(ev_small)
+    evidence_store.put(ev_mit)
+
+    case_service = CaseService(evidence_store=evidence_store)
+    case = create_sample_case(
+        "case-claim-012",
+        evidence_ids=("ev:mit", "ev:small"),
+        trace_edge_ids=(),
+    )
+    case_service.create(case)
+
+    graph_repo = InMemoryGraphRepository()
+    graph_repo.add_node(TraceNode(node_id="account:seed:001", entity_type="account", is_seed=True))
+
+    raw_ai_output = {
+        "summary": "Massive illicit transfer identified.",
+        "claims": [
+            {
+                "claim_text": "Suspect laundered 1,000,000,000 VND via shell entity.",
+                "cited_evidence_ids": ["ev:small"],
+            }
+        ],
+    }
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code=200,
+            json={
+                "choices": [{"message": {"content": json.dumps(raw_ai_output)}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 60},
+            },
+        )
+
+    settings = DeepSeekSettings(api_key=_DEFAULT_API_KEY)
+    provider = GuardedDeepSeekProvider(
+        settings=settings,
+        budget_controller=BudgetController(settings=settings),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    workflow = InvestigatorWorkflow(
+        case_service=case_service,
+        evidence_store=evidence_store,
+        graph_repo=graph_repo,
+        provider=provider,
+        settings=settings,
+    )
+
+    hypo = workflow.run("case-claim-012")
+    assert hypo.status == HypothesisStatus.AI_INVALID_OUTPUT
+    assert hypo.summary == "AI hypothesis claim contains ungrounded numeric figure"
+    assert hypo.claims == ()
+
+
+def test_workflow_accepts_numerically_grounded_claim() -> None:
+    ev_grounded = _make_summary_evidence(
+        "ev:grounded",
+        "Wire transfer of $25,000.00 routed through intermediary account",
+    )
+    evidence_store = EvidenceStore()
+    evidence_store.put(ev_grounded)
+
+    case_service = CaseService(evidence_store=evidence_store)
+    case = create_sample_case(
+        "case-grounded-01",
+        evidence_ids=("ev:grounded",),
+        trace_edge_ids=(),
+    )
+    case_service.create(case)
+
+    graph_repo = InMemoryGraphRepository()
+    graph_repo.add_node(TraceNode(node_id="account:seed:001", entity_type="account", is_seed=True))
+
+    raw_ai_output = {
+        "summary": "Outbound wire transfer matches cited amount.",
+        "claims": [
+            {
+                "claim_text": "Outbound transfer of 25k USD executed in 2026 via tx-2000.",
+                "cited_evidence_ids": ["ev:grounded"],
+            }
+        ],
+    }
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code=200,
+            json={
+                "choices": [{"message": {"content": json.dumps(raw_ai_output)}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 60},
+            },
+        )
+
+    settings = DeepSeekSettings(api_key=_DEFAULT_API_KEY)
+    provider = GuardedDeepSeekProvider(
+        settings=settings,
+        budget_controller=BudgetController(settings=settings),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    workflow = InvestigatorWorkflow(
+        case_service=case_service,
+        evidence_store=evidence_store,
+        graph_repo=graph_repo,
+        provider=provider,
+        settings=settings,
+    )
+
+    hypo = workflow.run("case-grounded-01")
+    assert hypo.status == HypothesisStatus.HYPOTHESIS_GENERATED
+    assert len(hypo.claims) == 1

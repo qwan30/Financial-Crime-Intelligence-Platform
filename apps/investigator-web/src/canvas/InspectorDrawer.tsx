@@ -1,9 +1,10 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import type {
   CaseResponse,
   Disposition,
   EvidenceResponse,
   FeedbackEnvelope,
+  FeedbackEventResponse,
   FeedbackRequest,
   HypothesisResponse,
   PinnedEvidenceResponse,
@@ -14,6 +15,16 @@ import type {
 } from "../api";
 import type { ClusterProjection } from "./ForensicCanvas";
 import { formatTransaction, formatVndMillions, Projection, Selection, ViewState } from "./model";
+
+export type InspectorTabKey = "all" | "selection" | "evidence" | "copilot" | "feedback";
+
+const INSPECTOR_TABS: ReadonlyArray<{ key: InspectorTabKey; label: string }> = [
+  { key: "all", label: "Tất cả" },
+  { key: "selection", label: "Mục chọn" },
+  { key: "evidence", label: "Hồ sơ SAR" },
+  { key: "copilot", label: "AI Copilot" },
+  { key: "feedback", label: "Phán quyết" },
+];
 
 export type InspectorDrawerProps = {
   currentCase: CaseResponse;
@@ -26,7 +37,6 @@ export type InspectorDrawerProps = {
   selectedEvidenceId: string | null;
   onSelectEvidence: (evidenceId: string | null) => void;
   onSelection: (selection: Selection) => void;
-  // Pinning
   analystId: string;
   onAnalystIdChange: (id: string) => void;
   isMutating: boolean;
@@ -36,19 +46,47 @@ export type InspectorDrawerProps = {
     isPinned: boolean,
     typologyTag: TypologyTag | null
   ) => Promise<void>;
-  // Cluster toggle
   onToggleCluster: (clusterId: string) => void;
-  // View reveal
   onRevealBranch: (edgeIds: string[]) => void;
-  // Copilot
   hypothesis: HypothesisResponse;
   isRefreshingHypothesis: boolean;
   hypothesisSnapshotHash: string | null;
-  // Feedback
+  feedbackHistory?: FeedbackEventResponse[];
   onSubmitFeedback?: (feedback: FeedbackRequest) => Promise<FeedbackEnvelope | void>;
-  // Movement for accessible card position
   onMoveNode?: (dx: number, dy: number) => void;
 };
+
+function dispositionToneClass(disposition: string): string {
+  switch (disposition) {
+    case "CONFIRMED_SUSPICIOUS":
+      return "fc-status-pill tone-high";
+    case "ESCALATE":
+      return "fc-status-pill tone-med";
+    case "FALSE_POSITIVE":
+      return "fc-status-pill tone-low";
+    default:
+      return "fc-status-pill tone-accent";
+  }
+}
+
+function riskBarColor(score: number): string {
+  if (score >= 0.8) return "var(--fc-risk-high, #f43f5e)";
+  if (score >= 0.5) return "var(--fc-risk-med, #f59e0b)";
+  return "var(--fc-risk-low, #10b981)";
+}
+
+function formatEventTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   currentCase,
@@ -71,24 +109,32 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   hypothesis,
   isRefreshingHypothesis,
   hypothesisSnapshotHash,
+  feedbackHistory = [],
   onSubmitFeedback,
   onMoveNode,
 }) => {
   const analystInputId = useId();
   const dispositionSelectId = useId();
   const rationaleTextareaId = useId();
+  const tabBaseId = useId();
 
-  // Feedback form state
+  const [activeTab, setActiveTab] = useState<InspectorTabKey>("all");
+  const tabRefs = useRef<Record<InspectorTabKey, HTMLButtonElement | null>>({
+    all: null,
+    selection: null,
+    evidence: null,
+    copilot: null,
+    feedback: null,
+  });
+
+  const [hashCopied, setHashCopied] = useState(false);
   const [disposition, setDisposition] = useState<Disposition>("CONFIRMED_SUSPICIOUS");
   const [rationale, setRationale] = useState("");
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState(false);
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
-
-  // Active selected edge typology tag state
   const [selectedEdgeTag, setSelectedEdgeTag] = useState<TypologyTag | null>(null);
 
-  // Selected item lookup
   const selectedNode: TraceNodeResponse | undefined = useMemo(() => {
     if (view.selection?.kind === "node") {
       return trace.nodes.find((n) => n.nodeId === view.selection?.id);
@@ -122,6 +168,52 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     if (!selectedEdge) return undefined;
     return pins.find((p) => p.edgeId === selectedEdge.edgeId);
   }, [selectedEdge, pins]);
+
+  const selectTabAndFocus = (nextKey: InspectorTabKey, focusTab: boolean) => {
+    setActiveTab(nextKey);
+    const btn = tabRefs.current[nextKey];
+    if (btn) {
+      if (focusTab) {
+        btn.focus();
+      }
+      if (typeof btn.scrollIntoView === "function") {
+        btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = INSPECTOR_TABS.findIndex((t) => t.key === activeTab);
+    if (idx < 0) return;
+
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = INSPECTOR_TABS[(idx + 1) % INSPECTOR_TABS.length];
+      selectTabAndFocus(next.key, true);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      const prev = INSPECTOR_TABS[(idx - 1 + INSPECTOR_TABS.length) % INSPECTOR_TABS.length];
+      selectTabAndFocus(prev.key, true);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      selectTabAndFocus(INSPECTOR_TABS[0].key, true);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      selectTabAndFocus(INSPECTOR_TABS[INSPECTOR_TABS.length - 1].key, true);
+    }
+  };
+
+  const handleCopyHash = async () => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(currentCase.snapshotHash);
+      }
+      setHashCopied(true);
+      window.setTimeout(() => setHashCopied(false), 2000);
+    } catch {
+      setHashCopied(false);
+    }
+  };
 
   const handleFeedbackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,6 +257,11 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     }
   };
 
+  const showSelection = activeTab === "all" || activeTab === "selection";
+  const showEvidence = activeTab === "all" || activeTab === "evidence";
+  const showCopilot = activeTab === "all" || activeTab === "copilot";
+  const showFeedback = activeTab === "all" || activeTab === "feedback";
+
   return (
     <aside
       className="inspector-drawer"
@@ -173,544 +270,774 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
         width: "100%",
         height: "100%",
         overflowY: "auto",
-        background: "#0c1322",
-        borderLeft: "1px solid #1e293b",
-        color: "#f8fafc",
-        fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+        background: "var(--fc-bg-panel, #0b111e)",
+        borderLeft: "1px solid var(--fc-border, #1e2d45)",
+        color: "var(--fc-text-primary, #f1f5f9)",
         fontSize: "13px",
         boxSizing: "border-box",
-        padding: "16px 20px",
+        padding: "0 20px 20px",
         display: "flex",
         flexDirection: "column",
-        gap: "24px",
+        gap: "18px",
       }}
     >
-      {/* 1. Case Header Info */}
-      <section style={{ borderBottom: "1px solid #1e293b", paddingBottom: "14px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: "#f8fafc" }}>
+      <div
+        role="tablist"
+        aria-label="Phân vùng bảng điều tra"
+        className="fc-tablist"
+        data-testid="inspector-tablist"
+        onKeyDown={handleTabKeyDown}
+      >
+        {INSPECTOR_TABS.map((tab) => {
+          const isSelected = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              ref={(el) => {
+                tabRefs.current[tab.key] = el;
+              }}
+              id={`${tabBaseId}-tab-${tab.key}`}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              tabIndex={isSelected ? 0 : -1}
+              data-testid={`inspector-tab-${tab.key}`}
+              onClick={() => selectTabAndFocus(tab.key, false)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <section
+        style={{
+          borderBottom: "1px solid var(--fc-border, #1e2d45)",
+          paddingBottom: "12px",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "8px",
+            flexWrap: "wrap",
+          }}
+        >
+          <h2
+            style={{
+              margin: 0,
+              fontSize: "16px",
+              fontWeight: 700,
+              color: "var(--fc-text-primary, #f1f5f9)",
+            }}
+          >
             Vụ án: {currentCase.caseId}
           </h2>
           <span
             data-testid="seed-entity"
-            style={{
-              fontSize: "11px",
-              background: "rgba(56, 189, 248, 0.15)",
-              color: "#38bdf8",
-              padding: "2px 8px",
-              borderRadius: "4px",
-              border: "1px solid rgba(56, 189, 248, 0.3)",
-              fontFamily: "monospace",
-            }}
+            className="fc-status-pill tone-accent fc-mono"
           >
             Mục tiêu: {currentCase.seedEntity}
           </span>
         </div>
-        <div style={{ marginTop: "6px", fontSize: "11px", color: "#64748b", fontFamily: "monospace", wordBreak: "break-all" }}>
-          Hash: <span data-testid="snapshot-hash">{currentCase.snapshotHash}</span>
-        </div>
-      </section>
 
-      {/* 2. Selection Detail Section */}
-      <section style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px" }}>
-        <h3 style={{ margin: "0 0 10px 0", fontSize: "14px", fontWeight: 600, color: "#94a3b8" }}>
-          Chi tiết mục đã chọn
-        </h3>
-
-        {selectedNode && (
-          <div data-testid="node-detail" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ fontSize: "15px", fontWeight: 700, color: "#38bdf8" }}>
-              {selectedNode.accountHolderName ?? selectedNode.nodeId}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", fontSize: "12px", color: "#cbd5e1" }}>
-              <div><strong>Ngân hàng:</strong> {selectedNode.bankShortName ?? "Chưa có dữ liệu"}</div>
-              <div><strong>Số tài khoản:</strong> •••• {selectedNode.accountLast4 ?? "----"}</div>
-              <div><strong>Điểm rủi ro:</strong> {selectedNode.riskScore !== null ? selectedNode.riskScore.toFixed(2) : "Chưa có dữ liệu"}</div>
-              <div><strong>Khoảng cách:</strong> {trace.hopByNodeId[selectedNode.nodeId] ?? 1} hop</div>
-              <div><strong>Huy hiệu:</strong> {selectedNode.badge ?? (selectedNode.isSeed ? "SEED_HUB" : "Chưa có")}</div>
-              <div><strong>Loại:</strong> {selectedNode.entityType}</div>
-            </div>
-
-            {/* Hidden flows info if present */}
-            {projection.amountHiddenByNode.has(selectedNode.nodeId) && (
-              <div style={{ marginTop: "6px", background: "rgba(30, 41, 59, 0.6)", borderRadius: "6px", padding: "8px 10px" }}>
-                <div style={{ color: "#f59e0b", fontWeight: 600, fontSize: "12px", marginBottom: "4px" }}>
-                  Có {projection.amountHiddenByNode.get(selectedNode.nodeId)?.edgeIds.length} giao dịch bị ẩn (Tổng:{" "}
-                  {formatVndMillions(projection.amountHiddenByNode.get(selectedNode.nodeId)!.amountVnd)})
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const edgeIds = projection.amountHiddenByNode.get(selectedNode.nodeId)?.edgeIds ?? [];
-                    onRevealBranch(edgeIds);
-                  }}
-                  style={{
-                    background: "#2563eb",
-                    border: "none",
-                    color: "#ffffff",
-                    borderRadius: "4px",
-                    padding: "4px 10px",
-                    fontSize: "11px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  Ghim hiển thị nhánh này
-                </button>
-              </div>
-            )}
-
-            {/* Directional movement buttons for accessible node repositioning */}
-            {onMoveNode && (
-              <div style={{ display: "flex", gap: "4px", marginTop: "6px", alignItems: "center" }}>
-                <span style={{ fontSize: "11px", color: "#64748b" }}>Di chuyển (10px):</span>
-                <button type="button" onClick={() => onMoveNode(0, -10)} style={{ padding: "2px 6px", fontSize: "11px" }}>▲</button>
-                <button type="button" onClick={() => onMoveNode(0, 10)} style={{ padding: "2px 6px", fontSize: "11px" }}>▼</button>
-                <button type="button" onClick={() => onMoveNode(-10, 0)} style={{ padding: "2px 6px", fontSize: "11px" }}>◀</button>
-                <button type="button" onClick={() => onMoveNode(10, 0)} style={{ padding: "2px 6px", fontSize: "11px" }}>▶</button>
-              </div>
-            )}
+        <div className="fc-hash-bar">
+          <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            Hash: <span data-testid="snapshot-hash">{currentCase.snapshotHash}</span>
           </div>
-        )}
-
-        {selectedEdge && (
-          <div data-testid="edge-detail" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontFamily: "monospace", fontWeight: 700, color: isSelectedEdgePinned ? "#c084fc" : "#38bdf8" }}>
-                {selectedEdge.edgeId}
-              </span>
-              {isSelectedEdgePinned && (
-                <span style={{ fontSize: "11px", background: "rgba(192, 132, 252, 0.2)", color: "#c084fc", padding: "2px 6px", borderRadius: "4px", fontWeight: 600 }}>
-                  GHIM SAR
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: "12px", color: "#cbd5e1" }}>
-              <div><strong>Từ:</strong> {selectedEdge.source} → <strong>Đến:</strong> {selectedEdge.target}</div>
-              <div><strong>Số tiền:</strong> {formatTransaction(selectedEdge)} ({selectedEdge.flowAmount.toLocaleString()} {selectedEdge.currency ?? "VND"})</div>
-              <div><strong>Quan hệ:</strong> {selectedEdge.relationshipType} ({((selectedEdge.identityConfidence ?? 1) * 100).toFixed(0)}%)</div>
-              <div><strong>Thời gian:</strong> {selectedEdge.timestamp ? new Date(selectedEdge.timestamp).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "Chưa có dữ liệu"}</div>
-            </div>
-
-            {/* Typology Tag Selector */}
-            <div style={{ marginTop: "4px" }}>
-              <label style={{ fontSize: "11px", color: "#94a3b8", display: "block", marginBottom: "2px" }}>
-                Gán nhãn hành vi điều tra:
-              </label>
-              <select
-                value={selectedEdgeTag ?? currentPinOfSelectedEdge?.typologyTag ?? ""}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelectedEdgeTag(val ? (val as TypologyTag) : null);
-                }}
-                disabled={isMutating}
-                style={{ width: "100%", background: "#1e293b", color: "#f8fafc", border: "1px solid #334155", borderRadius: "4px", padding: "4px 8px", fontSize: "12px" }}
-              >
-                <option value="">-- Không phân loại --</option>
-                <option value="SEED_HUB">SEED / HUB (Điểm tập trung)</option>
-                <option value="SMURFING">SMURFING (Nạp tiền nhỏ lẻ)</option>
-                <option value="SHELL_CORP">SHELL CORP (Công ty bình phong)</option>
-                <option value="LAYERING">LAYERING (Phân tầng rửa tiền)</option>
-                <option value="CASHOUT">CASHOUT (Rút tiền mặt)</option>
-                <option value="CRYPTO_OTC">CRYPTO OTC (Tiền mã hóa)</option>
-                <option value="BENIGN">BENIGN (Hợp pháp / Thông thường)</option>
-              </select>
-            </div>
-
-            {/* Pin / Unpin Button */}
-            <div style={{ marginTop: "6px" }}>
-              <button
-                type="button"
-                data-testid="pin-toggle-btn"
-                disabled={isMutating || !pinningAvailable || !analystId.trim()}
-                aria-pressed={isSelectedEdgePinned}
-                onClick={async () => {
-                  const tag = selectedEdgeTag ?? currentPinOfSelectedEdge?.typologyTag ?? null;
-                  await onTogglePin(selectedEdge.edgeId, !isSelectedEdgePinned, tag);
-                }}
-                style={{
-                  width: "100%",
-                  padding: "8px 12px",
-                  borderRadius: "6px",
-                  border: isSelectedEdgePinned ? "1px solid #c084fc" : "none",
-                  background: isSelectedEdgePinned ? "transparent" : "#c084fc",
-                  color: isSelectedEdgePinned ? "#c084fc" : "#000000",
-                  fontWeight: 600,
-                  cursor: isMutating || !pinningAvailable || !analystId.trim() ? "not-allowed" : "pointer",
-                  opacity: isMutating || !pinningAvailable || !analystId.trim() ? 0.5 : 1,
-                  fontSize: "12px",
-                }}
-              >
-                {isMutating
-                  ? "Đang lưu..."
-                  : isSelectedEdgePinned
-                  ? "Bỏ ghim khỏi Hồ Sơ SAR"
-                  : "Ghim Giao Dịch Này vào Hồ Sơ SAR"}
-              </button>
-              {!analystId.trim() && (
-                <div style={{ fontSize: "11px", color: "#f59e0b", marginTop: "4px" }}>
-                  * Nhập Mã điều tra viên bên dưới để kích hoạt ghim SAR
-                </div>
-              )}
-              {!pinningAvailable && (
-                <div style={{ fontSize: "11px", color: "#f43f5e", marginTop: "4px" }}>
-                  * Lưu trữ SAR không khả dụng (PostgreSQL chưa cấu hình)
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {selectedCluster && (
-          <div data-testid="cluster-detail" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ fontWeight: 700, color: "#f59e0b" }}>
-              Cụm {selectedCluster.memberNodeIds.length} Con la Nạp tiền • Tổng: {formatVndMillions(selectedCluster.amountVnd)}
-            </div>
-            <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-              Nhóm hành vi cùng mẫu; không phải kết luận tội phạm
-            </div>
-            <button
-              type="button"
-              onClick={() => onToggleCluster(selectedCluster.id)}
-              style={{
-                background: "#1e293b",
-                border: "1px solid #475569",
-                color: "#f8fafc",
-                borderRadius: "4px",
-                padding: "6px 12px",
-                cursor: "pointer",
-                fontSize: "12px",
-                marginTop: "4px",
-              }}
-            >
-              {view.expandedClusterIds.has(selectedCluster.id) ? "Thu gọn cụm" : "Mở rộng cụm"}
-            </button>
-            <div style={{ marginTop: "4px" }}>
-              <strong style={{ fontSize: "11px", color: "#94a3b8" }}>Tài khoản thành viên:</strong>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "4px" }}>
-                {selectedCluster.memberNodeIds.map((mid) => (
-                  <button
-                    key={mid}
-                    type="button"
-                    onClick={() => {
-                      onSelection({ kind: "node", id: mid });
-                    }}
-                    style={{ background: "#1e293b", border: "1px solid #334155", color: "#cbd5e1", borderRadius: "3px", padding: "2px 6px", fontSize: "11px", cursor: "pointer" }}
-                  >
-                    {mid}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {!selectedNode && !selectedEdge && !selectedCluster && (
-          <div style={{ color: "#64748b", fontStyle: "italic", fontSize: "12px" }}>
-            Chọn một nút hoặc giao dịch trên đồ thị để xem chi tiết.
-          </div>
-        )}
-      </section>
-
-      {/* 3. Pinned SAR Dossier Section */}
-      <section style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px" }}>
-        <h3 style={{ margin: "0 0 10px 0", fontSize: "14px", fontWeight: 600, color: "#c084fc" }}>
-          Chứng cứ đã ghim ({pins.length})
-        </h3>
-        {pins.length === 0 ? (
-          <div style={{ color: "#64748b", fontSize: "12px" }}>
-            Chưa có giao dịch nào được ghim vào hồ sơ SAR.
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            {pins.map((p) => (
-              <div
-                key={p.edgeId}
-                onClick={() => onSelection({ kind: "edge", id: p.edgeId })}
-                style={{
-                  background: view.selection?.kind === "edge" && view.selection.id === p.edgeId ? "rgba(192, 132, 252, 0.2)" : "rgba(30, 41, 59, 0.5)",
-                  border: "1px solid rgba(192, 132, 252, 0.4)",
-                  borderRadius: "6px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                  transition: "background 0.15s ease",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontFamily: "monospace", fontWeight: 600, color: "#f8fafc" }}>{p.edgeId}</span>
-                  <span style={{ fontSize: "10px", background: "#c084fc", color: "#000000", fontWeight: 700, padding: "1px 4px", borderRadius: "2px" }}>
-                    GHIM SAR
-                  </span>
-                </div>
-                <div style={{ fontSize: "11px", color: "#cbd5e1", marginTop: "2px" }}>
-                  {p.transaction.source} → {p.transaction.target}: {formatVndMillions(BigInt(Math.round(p.transaction.flowAmount)))}
-                </div>
-                <div style={{ fontSize: "10px", color: "#94a3b8", marginTop: "2px", display: "flex", justifyContent: "space-between" }}>
-                  <span>ĐTV: {p.analystId}</span>
-                  {p.typologyTag && <span style={{ color: "#c084fc" }}>{p.typologyTag}</span>}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 4. Case Evidence Timeline Section */}
-      <section style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px" }}>
-        <h3 style={{ margin: "0 0 10px 0", fontSize: "14px", fontWeight: 600, color: "#38bdf8" }}>
-          Dòng thời gian chứng cứ ({evidence.length})
-        </h3>
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          {evidence.map((item) => {
-            const isSelected = selectedEvidenceId === item.evidenceId;
-            const isSupporting = item.polarity === "SUPPORTING";
-            return (
-              <div
-                key={item.evidenceId}
-                data-testid={`evidence-item-${item.evidenceId}`}
-                onClick={() => onSelectEvidence(item.evidenceId)}
-                style={{
-                  background: isSelected ? "rgba(56, 189, 248, 0.2)" : "rgba(30, 41, 59, 0.4)",
-                  border: isSelected ? "1px solid #38bdf8" : "1px solid #334155",
-                  borderRadius: "6px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontFamily: "monospace", fontSize: "11px", color: "#94a3b8" }}>
-                    {item.evidenceId}
-                  </span>
-                  <span
-                    data-testid={`polarity-badge-${item.evidenceId}`}
-                    style={{
-                      fontSize: "10px",
-                      fontWeight: 600,
-                      padding: "1px 6px",
-                      borderRadius: "4px",
-                      background: isSupporting ? "rgba(16, 185, 129, 0.2)" : "rgba(14, 165, 233, 0.2)",
-                      color: isSupporting ? "#10b981" : "#0ea5e9",
-                      border: `1px solid ${isSupporting ? "#10b981" : "#0ea5e9"}`,
-                    }}
-                  >
-                    {item.polarity}
-                  </span>
-                </div>
-                <div style={{ fontSize: "12px", color: "#f8fafc", marginTop: "4px" }}>
-                  {item.payloadSummary}
-                </div>
-                <div style={{ fontSize: "10px", color: "#64748b", marginTop: "4px", display: "flex", justifyContent: "space-between" }}>
-                  <span>Tham chiếu: {item.sourceReference}</span>
-                  {item.confidence !== null && item.confidence !== undefined && (
-                    <span>Độ tin cậy: {(item.confidence * 100).toFixed(0)}%</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 5. AI Hypothesis Copilot Section */}
-      <section style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-          <h3 style={{ margin: 0, fontSize: "14px", fontWeight: 600, color: "#a855f7" }}>
-            Giả thuyết điều tra (AI Copilot)
-          </h3>
-          <span
-            data-testid={`status-badge-${hypothesis.status}`}
+          <button
+            type="button"
+            className="fc-btn"
+            onClick={handleCopyHash}
+            aria-label="Sao chép Snapshot Hash"
             style={{
+              padding: "2px 7px",
+              minBlockSize: "24px",
               fontSize: "10px",
-              fontWeight: 600,
-              padding: "2px 6px",
-              borderRadius: "4px",
-              background: hypothesis.status === "HYPOTHESIS_GENERATED" ? "rgba(168, 85, 247, 0.2)" : "rgba(100, 116, 139, 0.2)",
-              color: hypothesis.status === "HYPOTHESIS_GENERATED" ? "#c084fc" : "#94a3b8",
+              flexShrink: 0,
             }}
           >
-            {isRefreshingHypothesis ? "Đang cập nhật..." : hypothesis.status}
-          </span>
+            {hashCopied ? "Đã chép" : "Chép"}
+          </button>
         </div>
+      </section>
 
-        {hypothesisSnapshotHash && hypothesisSnapshotHash !== currentCase.snapshotHash && (
-          <div style={{ fontSize: "11px", color: "#f59e0b", marginBottom: "6px" }}>
-            * Giả thuyết cho snapshot trước; đang đồng bộ snapshot mới
-          </div>
-        )}
+      <div hidden={!showSelection} data-testid="inspector-section-selection">
+        <section
+          style={{
+            borderBottom: "1px solid var(--fc-border, #1e2d45)",
+            paddingBottom: "16px",
+          }}
+        >
+          <h3
+            style={{
+              margin: "0 0 10px 0",
+              fontSize: "13px",
+              fontWeight: 600,
+              color: "var(--fc-text-muted, #94a3b8)",
+              textTransform: "uppercase",
+              letterSpacing: "0.03em",
+            }}
+          >
+            Chi tiết mục đã chọn
+          </h3>
 
-        <div style={{ fontSize: "12px", color: "#cbd5e1", lineHeight: 1.5, background: "rgba(15, 23, 42, 0.6)", padding: "8px 10px", borderRadius: "6px" }}>
-          {hypothesis.summary}
-        </div>
+          {selectedNode && (
+            <div data-testid="node-detail" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ fontSize: "15px", fontWeight: 700, color: "var(--fc-accent, #38bdf8)" }}>
+                {selectedNode.accountHolderName ?? selectedNode.nodeId}
+              </div>
 
-        {hypothesis.claims && hypothesis.claims.length > 0 && (
-          <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
-            <strong style={{ fontSize: "11px", color: "#94a3b8" }}>Nhận định trọng yếu:</strong>
-            {hypothesis.claims.map((claim, idx) => (
-              <div key={idx} style={{ fontSize: "12px", color: "#f8fafc", background: "rgba(30, 41, 59, 0.4)", padding: "6px 8px", borderRadius: "4px" }}>
-                <div>{claim.claimText}</div>
-                {claim.citedEvidenceIds && claim.citedEvidenceIds.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "4px" }}>
-                    {claim.citedEvidenceIds.map((cid) => (
-                      <button
-                        key={cid}
-                        type="button"
-                        onClick={() => onSelectEvidence(cid)}
-                        style={{
-                          background: "rgba(56, 189, 248, 0.15)",
-                          color: "#38bdf8",
-                          border: "1px solid rgba(56, 189, 248, 0.3)",
-                          borderRadius: "3px",
-                          padding: "1px 4px",
-                          fontSize: "10px",
-                          fontFamily: "monospace",
-                          cursor: "pointer",
-                        }}
-                      >
-                        [{cid}]
-                      </button>
-                    ))}
+              {selectedNode.riskScore !== null && selectedNode.riskScore !== undefined && (
+                <div className="fc-risk-meter" style={{ marginBottom: "2px" }}>
+                  <span style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                    Mức độ rủi ro:
+                  </span>
+                  <span className="fc-risk-track" style={{ inlineSize: "84px" }} aria-hidden="true">
+                    <span
+                      className="fc-risk-fill"
+                      style={{
+                        inlineSize: `${Math.max(4, Math.min(100, Math.round(selectedNode.riskScore * 100)))}%`,
+                        backgroundColor: riskBarColor(selectedNode.riskScore),
+                      }}
+                    />
+                  </span>
+                  <span className="fc-mono" style={{ fontSize: "12px", fontWeight: 700 }}>
+                    {selectedNode.riskScore.toFixed(2)}
+                  </span>
+                </div>
+              )}
+
+              <div
+                className="fc-tabular"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: "6px",
+                  fontSize: "12px",
+                  color: "var(--fc-text-secondary, #cbd5e1)",
+                }}
+              >
+                <div><strong>Ngân hàng:</strong> {selectedNode.bankShortName ?? "Chưa có dữ liệu"}</div>
+                <div><strong>Số tài khoản:</strong> •••• {selectedNode.accountLast4 ?? "----"}</div>
+                <div>
+                  <strong>Điểm rủi ro:</strong>{" "}
+                  {selectedNode.riskScore !== null ? selectedNode.riskScore.toFixed(2) : "Chưa có dữ liệu"}
+                </div>
+                <div><strong>Khoảng cách:</strong> {trace.hopByNodeId[selectedNode.nodeId] ?? 1} hop</div>
+                <div><strong>Huy hiệu:</strong> {selectedNode.badge ?? (selectedNode.isSeed ? "SEED_HUB" : "Chưa có")}</div>
+                <div><strong>Loại:</strong> {selectedNode.entityType}</div>
+              </div>
+
+              {projection.amountHiddenByNode.has(selectedNode.nodeId) && (
+                <div
+                  style={{
+                    marginTop: "6px",
+                    background: "var(--fc-bg-card, #10192b)",
+                    border: "1px solid var(--fc-border, #1e2d45)",
+                    borderRadius: "var(--fc-radius-md, 6px)",
+                    padding: "8px 10px",
+                  }}
+                >
+                  <div
+                    className="fc-tabular"
+                    style={{
+                      color: "var(--fc-risk-med, #f59e0b)",
+                      fontWeight: 600,
+                      fontSize: "12px",
+                      marginBottom: "6px",
+                    }}
+                  >
+                    Có {projection.amountHiddenByNode.get(selectedNode.nodeId)?.edgeIds.length} giao dịch bị ẩn (Tổng:{" "}
+                    {formatVndMillions(projection.amountHiddenByNode.get(selectedNode.nodeId)!.amountVnd)})
+                  </div>
+                  <button
+                    type="button"
+                    className="fc-btn fc-btn-primary"
+                    onClick={() => {
+                      const edgeIds = projection.amountHiddenByNode.get(selectedNode.nodeId)?.edgeIds ?? [];
+                      onRevealBranch(edgeIds);
+                    }}
+                  >
+                    Ghim hiển thị nhánh này
+                  </button>
+                </div>
+              )}
+
+              {onMoveNode && (
+                <div style={{ display: "flex", gap: "4px", marginTop: "6px", alignItems: "center" }}>
+                  <span style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                    Di chuyển (10px):
+                  </span>
+                  <button type="button" className="fc-btn" onClick={() => onMoveNode(0, -10)} style={{ padding: "2px 7px", minBlockSize: "24px", fontSize: "11px" }}>▲</button>
+                  <button type="button" className="fc-btn" onClick={() => onMoveNode(0, 10)} style={{ padding: "2px 7px", minBlockSize: "24px", fontSize: "11px" }}>▼</button>
+                  <button type="button" className="fc-btn" onClick={() => onMoveNode(-10, 0)} style={{ padding: "2px 7px", minBlockSize: "24px", fontSize: "11px" }}>◀</button>
+                  <button type="button" className="fc-btn" onClick={() => onMoveNode(10, 0)} style={{ padding: "2px 7px", minBlockSize: "24px", fontSize: "11px" }}>▶</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {selectedEdge && (
+            <div data-testid="edge-detail" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span
+                  className="fc-mono"
+                  style={{
+                    fontWeight: 700,
+                    color: isSelectedEdgePinned
+                      ? "var(--fc-pin, #c084fc)"
+                      : "var(--fc-accent, #38bdf8)",
+                  }}
+                >
+                  {selectedEdge.edgeId}
+                </span>
+                {isSelectedEdgePinned && (
+                  <span className="fc-status-pill tone-pin">GHIM SAR</span>
+                )}
+              </div>
+              <div
+                className="fc-tabular"
+                style={{ fontSize: "12px", color: "var(--fc-text-secondary, #cbd5e1)" }}
+              >
+                <div><strong>Từ:</strong> {selectedEdge.source} → <strong>Đến:</strong> {selectedEdge.target}</div>
+                <div>
+                  <strong>Số tiền:</strong> {formatTransaction(selectedEdge)} (
+                  {selectedEdge.flowAmount.toLocaleString()} {selectedEdge.currency ?? "VND"})
+                </div>
+                <div>
+                  <strong>Quan hệ:</strong> {selectedEdge.relationshipType} (
+                  {((selectedEdge.identityConfidence ?? 1) * 100).toFixed(0)}%)
+                </div>
+                <div>
+                  <strong>Thời gian:</strong>{" "}
+                  {selectedEdge.timestamp
+                    ? new Date(selectedEdge.timestamp).toLocaleString("vi-VN", {
+                        timeZone: "Asia/Ho_Chi_Minh",
+                      })
+                    : "Chưa có dữ liệu"}
+                </div>
+              </div>
+
+              <div style={{ marginTop: "4px" }}>
+                <label
+                  style={{
+                    fontSize: "11px",
+                    color: "var(--fc-text-muted, #94a3b8)",
+                    display: "block",
+                    marginBottom: "3px",
+                  }}
+                >
+                  Gán nhãn hành vi điều tra:
+                </label>
+                <select
+                  value={selectedEdgeTag ?? currentPinOfSelectedEdge?.typologyTag ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedEdgeTag(val ? (val as TypologyTag) : null);
+                  }}
+                  disabled={isMutating}
+                  className="fc-input"
+                  style={{ width: "100%" }}
+                >
+                  <option value="">-- Không phân loại --</option>
+                  <option value="SEED_HUB">SEED / HUB (Điểm tập trung)</option>
+                  <option value="SMURFING">SMURFING (Nạp tiền nhỏ lẻ)</option>
+                  <option value="SHELL_CORP">SHELL CORP (Công ty bình phong)</option>
+                  <option value="LAYERING">LAYERING (Phân tầng rửa tiền)</option>
+                  <option value="CASHOUT">CASHOUT (Rút tiền mặt)</option>
+                  <option value="CRYPTO_OTC">CRYPTO OTC (Tiền mã hóa)</option>
+                  <option value="BENIGN">BENIGN (Hợp pháp / Thông thường)</option>
+                </select>
+              </div>
+
+              <div style={{ marginTop: "6px" }}>
+                <button
+                  type="button"
+                  data-testid="pin-toggle-btn"
+                  disabled={isMutating || !pinningAvailable || !analystId.trim()}
+                  aria-pressed={isSelectedEdgePinned}
+                  onClick={async () => {
+                    const tag = selectedEdgeTag ?? currentPinOfSelectedEdge?.typologyTag ?? null;
+                    await onTogglePin(selectedEdge.edgeId, !isSelectedEdgePinned, tag);
+                  }}
+                  className={`fc-btn ${isSelectedEdgePinned ? "fc-btn-pin-outline" : "fc-btn-pin"}`}
+                  style={{ width: "100%", padding: "8px 12px" }}
+                >
+                  {isMutating
+                    ? "Đang lưu..."
+                    : isSelectedEdgePinned
+                    ? "Bỏ ghim khỏi Hồ Sơ SAR"
+                    : "Ghim Giao Dịch Này vào Hồ Sơ SAR"}
+                </button>
+                {!analystId.trim() && (
+                  <div style={{ fontSize: "11px", color: "var(--fc-risk-med, #f59e0b)", marginTop: "4px" }}>
+                    * Nhập Mã điều tra viên bên dưới để kích hoạt ghim SAR
+                  </div>
+                )}
+                {!pinningAvailable && (
+                  <div style={{ fontSize: "11px", color: "var(--fc-risk-high, #f43f5e)", marginTop: "4px" }}>
+                    * Lưu trữ SAR không khả dụng (PostgreSQL chưa cấu hình)
                   </div>
                 )}
               </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 6. Analyst Feedback Section */}
-      <section style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px" }}>
-        <h3 style={{ margin: "0 0 10px 0", fontSize: "14px", fontWeight: 600, color: "#f8fafc" }}>
-          Phản hồi của điều tra viên
-        </h3>
-        <form onSubmit={handleFeedbackSubmit} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-          <div>
-            <label htmlFor={analystInputId} style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>
-              Mã điều tra viên (Analyst ID) *:
-            </label>
-            <input
-              id={analystInputId}
-              type="text"
-              placeholder="VD: analyst_01"
-              value={analystId}
-              onChange={(e) => onAnalystIdChange(e.target.value)}
-              disabled={isMutating || isSubmittingFeedback}
-              style={{
-                width: "100%",
-                background: "#1e293b",
-                border: "1px solid #334155",
-                borderRadius: "4px",
-                padding: "6px 8px",
-                color: "#f8fafc",
-                fontSize: "12px",
-                boxSizing: "border-box",
-              }}
-            />
-          </div>
-
-          <div>
-            <label htmlFor={dispositionSelectId} style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>
-              Kết luận xử lý (Disposition):
-            </label>
-            <select
-              id={dispositionSelectId}
-              value={disposition}
-              onChange={(e) => setDisposition(e.target.value as Disposition)}
-              disabled={isMutating || isSubmittingFeedback}
-              style={{
-                width: "100%",
-                background: "#1e293b",
-                border: "1px solid #334155",
-                borderRadius: "4px",
-                padding: "6px 8px",
-                color: "#f8fafc",
-                fontSize: "12px",
-                boxSizing: "border-box",
-              }}
-            >
-              <option value="CONFIRMED_SUSPICIOUS">CONFIRMED_SUSPICIOUS (Xác nhận đáng ngờ)</option>
-              <option value="FALSE_POSITIVE">FALSE_POSITIVE (Cảnh báo giả)</option>
-              <option value="ESCALATE">ESCALATE (Báo cáo cấp cao hơn)</option>
-              <option value="INSUFFICIENT_EVIDENCE">INSUFFICIENT_EVIDENCE (Chưa đủ chứng cứ)</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor={rationaleTextareaId} style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>
-              Lý do đánh giá (Rationale) *:
-            </label>
-            <textarea
-              id={rationaleTextareaId}
-              rows={3}
-              placeholder="Nhập nhận định điều tra chuyên môn..."
-              value={rationale}
-              onChange={(e) => setRationale(e.target.value)}
-              disabled={isMutating || isSubmittingFeedback}
-              style={{
-                width: "100%",
-                background: "#1e293b",
-                border: "1px solid #334155",
-                borderRadius: "4px",
-                padding: "6px 8px",
-                color: "#f8fafc",
-                fontSize: "12px",
-                boxSizing: "border-box",
-              }}
-            />
-          </div>
-
-          {feedbackError && (
-            <div style={{ color: "#f43f5e", fontSize: "11px" }}>{feedbackError}</div>
-          )}
-          {feedbackSuccess && (
-            <div style={{ color: "#10b981", fontSize: "11px" }}>Đã lưu phản hồi thành công!</div>
+            </div>
           )}
 
-          <button
-            type="submit"
-            disabled={isMutating || isSubmittingFeedback || !analystId.trim()}
+          {selectedCluster && (
+            <div data-testid="cluster-detail" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div className="fc-tabular" style={{ fontWeight: 700, color: "var(--fc-risk-med, #f59e0b)" }}>
+                Cụm {selectedCluster.memberNodeIds.length} Con la Nạp tiền • Tổng: {formatVndMillions(selectedCluster.amountVnd)}
+              </div>
+              <div style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                Nhóm hành vi cùng mẫu; không phải kết luận tội phạm
+              </div>
+              <button
+                type="button"
+                className="fc-btn"
+                onClick={() => onToggleCluster(selectedCluster.id)}
+              >
+                {view.expandedClusterIds.has(selectedCluster.id) ? "Thu gọn cụm" : "Mở rộng cụm"}
+              </button>
+              <div style={{ marginTop: "4px" }}>
+                <strong style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                  Tài khoản thành viên:
+                </strong>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "4px" }}>
+                  {selectedCluster.memberNodeIds.map((mid) => (
+                    <button
+                      key={mid}
+                      type="button"
+                      className="fc-btn fc-mono"
+                      onClick={() => {
+                        onSelection({ kind: "node", id: mid });
+                      }}
+                      style={{ padding: "2px 6px", minBlockSize: "24px", fontSize: "11px" }}
+                    >
+                      {mid}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!selectedNode && !selectedEdge && !selectedCluster && (
+            <div style={{ color: "var(--fc-text-muted, #94a3b8)", fontStyle: "italic", fontSize: "12px" }}>
+              Chọn một nút hoặc giao dịch trên đồ thị để xem chi tiết.
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div hidden={!showEvidence} data-testid="inspector-section-evidence">
+        <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+          <section
             style={{
-              background: "#2563eb",
-              color: "#ffffff",
-              border: "none",
-              borderRadius: "4px",
-              padding: "8px 14px",
-              fontSize: "12px",
-              fontWeight: 600,
-              cursor: isMutating || isSubmittingFeedback || !analystId.trim() ? "not-allowed" : "pointer",
-              opacity: isMutating || isSubmittingFeedback || !analystId.trim() ? 0.6 : 1,
+              borderBottom: "1px solid var(--fc-border, #1e2d45)",
+              paddingBottom: "16px",
             }}
           >
-            {isSubmittingFeedback ? "Đang gửi..." : "Gửi đánh giá vụ án"}
-          </button>
-        </form>
-      </section>
+            <h3
+              style={{
+                margin: "0 0 10px 0",
+                fontSize: "14px",
+                fontWeight: 600,
+                color: "var(--fc-pin, #c084fc)",
+              }}
+            >
+              Chứng cứ đã ghim ({pins.length})
+            </h3>
+            {pins.length === 0 ? (
+              <div style={{ color: "var(--fc-text-muted, #94a3b8)", fontSize: "12px" }}>
+                Chưa có giao dịch nào được ghim vào hồ sơ SAR.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {pins.map((p) => (
+                  <div
+                    key={p.edgeId}
+                    onClick={() => onSelection({ kind: "edge", id: p.edgeId })}
+                    style={{
+                      background:
+                        view.selection?.kind === "edge" && view.selection.id === p.edgeId
+                          ? "var(--fc-pin-dim, rgba(192, 132, 252, 0.16))"
+                          : "var(--fc-bg-card, #10192b)",
+                      border: "1px solid rgba(192, 132, 252, 0.4)",
+                      borderRadius: "var(--fc-radius-md, 6px)",
+                      padding: "8px 10px",
+                      cursor: "pointer",
+                      transition: "background-color 0.15s ease-out",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span className="fc-mono" style={{ fontWeight: 600, color: "var(--fc-text-primary, #f1f5f9)" }}>
+                        {p.edgeId}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          background: "var(--fc-pin, #c084fc)",
+                          color: "#090612",
+                          fontWeight: 700,
+                          padding: "1px 5px",
+                          borderRadius: "2px",
+                        }}
+                      >
+                        GHIM SAR
+                      </span>
+                    </div>
+                    <div className="fc-tabular" style={{ fontSize: "11px", color: "var(--fc-text-secondary, #cbd5e1)", marginTop: "3px" }}>
+                      {p.transaction.source} → {p.transaction.target}: {formatVndMillions(BigInt(Math.round(p.transaction.flowAmount)))}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: "10px",
+                        color: "var(--fc-text-muted, #94a3b8)",
+                        marginTop: "3px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span>ĐTV: {p.analystId}</span>
+                      {p.typologyTag && <span style={{ color: "var(--fc-pin, #c084fc)", fontWeight: 600 }}>{p.typologyTag}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
-      {/* 7. Accessible Details Section */}
-      <details style={{ fontSize: "11px", color: "#94a3b8", cursor: "pointer" }}>
-        <summary><strong>Danh sách thực thể và giao dịch</strong></summary>
-        <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" }}>
-          <div><strong>Nút ({trace.nodes.length}):</strong></div>
-          {trace.nodes.map((n) => (
-            <div
-              key={n.nodeId}
-              onClick={() => onSelection({ kind: "node", id: n.nodeId })}
-              style={{ cursor: "pointer", color: "#38bdf8" }}
+          <section
+            style={{
+              borderBottom: "1px solid var(--fc-border, #1e2d45)",
+              paddingBottom: "16px",
+            }}
+          >
+            <h3
+              style={{
+                margin: "0 0 10px 0",
+                fontSize: "14px",
+                fontWeight: 600,
+                color: "var(--fc-accent, #38bdf8)",
+              }}
             >
-              • {n.accountHolderName ?? n.nodeId} ({n.entityType})
+              Dòng thời gian chứng cứ ({evidence.length})
+            </h3>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              {evidence.map((item) => {
+                const isSelected = selectedEvidenceId === item.evidenceId;
+                const isSupporting = item.polarity === "SUPPORTING";
+                return (
+                  <div
+                    key={item.evidenceId}
+                    data-testid={`evidence-item-${item.evidenceId}`}
+                    onClick={() => onSelectEvidence(item.evidenceId)}
+                    style={{
+                      background: isSelected
+                        ? "var(--fc-accent-dim, rgba(56, 189, 248, 0.14))"
+                        : "var(--fc-bg-card, #10192b)",
+                      border: isSelected
+                        ? "1px solid var(--fc-accent, #38bdf8)"
+                        : "1px solid var(--fc-border, #1e2d45)",
+                      borderRadius: "var(--fc-radius-md, 6px)",
+                      padding: "8px 10px",
+                      cursor: "pointer",
+                      transition: "border-color 0.15s ease-out, background-color 0.15s ease-out",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span className="fc-mono" style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                        {item.evidenceId}
+                      </span>
+                      <span
+                        data-testid={`polarity-badge-${item.evidenceId}`}
+                        className={isSupporting ? "fc-status-pill tone-low" : "fc-status-pill tone-accent"}
+                      >
+                        {item.polarity}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "12px", color: "var(--fc-text-primary, #f1f5f9)", marginTop: "5px", lineHeight: 1.45 }}>
+                      {item.payloadSummary}
+                    </div>
+                    <div
+                      className="fc-tabular"
+                      style={{
+                        fontSize: "10px",
+                        color: "var(--fc-text-muted, #94a3b8)",
+                        marginTop: "5px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span>Tham chiếu: {item.sourceReference}</span>
+                      {item.confidence !== null && item.confidence !== undefined && (
+                        <span>Độ tin cậy: {(item.confidence * 100).toFixed(0)}%</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ))}
-          <div style={{ marginTop: "6px" }}><strong>Giao dịch ({trace.edges.length}):</strong></div>
-          {trace.edges.map((e) => (
-            <div
-              key={e.edgeId}
-              onClick={() => onSelection({ kind: "edge", id: e.edgeId })}
-              style={{ cursor: "pointer", color: "#c084fc" }}
-            >
-              • {e.edgeId}: {e.source} → {e.target}
-            </div>
-          ))}
+          </section>
         </div>
-      </details>
+      </div>
+
+      <div hidden={!showCopilot} data-testid="inspector-section-copilot">
+        <section
+          style={{
+            borderBottom: "1px solid var(--fc-border, #1e2d45)",
+            paddingBottom: "16px",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", gap: "8px" }}>
+            <h3 style={{ margin: 0, fontSize: "14px", fontWeight: 600, color: "var(--fc-pin, #c084fc)" }}>
+              Giả thuyết điều tra (AI Copilot)
+            </h3>
+            <span
+              data-testid={`status-badge-${hypothesis.status}`}
+              className={
+                hypothesis.status === "HYPOTHESIS_GENERATED"
+                  ? "fc-status-pill tone-pin"
+                  : "fc-status-pill"
+              }
+            >
+              {isRefreshingHypothesis ? "Đang cập nhật..." : hypothesis.status}
+            </span>
+          </div>
+
+          {hypothesisSnapshotHash && hypothesisSnapshotHash !== currentCase.snapshotHash && (
+            <div style={{ fontSize: "11px", color: "var(--fc-risk-med, #f59e0b)", marginBottom: "6px" }}>
+              * Giả thuyết cho snapshot trước; đang đồng bộ snapshot mới
+            </div>
+          )}
+
+          <div
+            style={{
+              fontSize: "12px",
+              color: "var(--fc-text-secondary, #cbd5e1)",
+              lineHeight: 1.55,
+              background: "var(--fc-bg-card, #10192b)",
+              border: "1px solid var(--fc-border, #1e2d45)",
+              padding: "9px 11px",
+              borderRadius: "var(--fc-radius-md, 6px)",
+            }}
+          >
+            {hypothesis.summary}
+          </div>
+
+          {hypothesis.claims && hypothesis.claims.length > 0 && (
+            <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
+              <strong style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                Nhận định trọng yếu:
+              </strong>
+              {hypothesis.claims.map((claim, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    fontSize: "12px",
+                    color: "var(--fc-text-primary, #f1f5f9)",
+                    background: "var(--fc-bg-card, #10192b)",
+                    border: "1px solid var(--fc-border, #1e2d45)",
+                    padding: "7px 9px",
+                    borderRadius: "var(--fc-radius-sm, 4px)",
+                  }}
+                >
+                  <div>{claim.claimText}</div>
+                  {claim.citedEvidenceIds && claim.citedEvidenceIds.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "5px" }}>
+                      {claim.citedEvidenceIds.map((cid) => (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => onSelectEvidence(cid)}
+                          className="fc-mono"
+                          style={{
+                            background: "var(--fc-accent-dim, rgba(56, 189, 248, 0.14))",
+                            color: "var(--fc-accent, #38bdf8)",
+                            border: "1px solid var(--fc-accent-border, rgba(56, 189, 248, 0.38))",
+                            borderRadius: "var(--fc-radius-xs, 3px)",
+                            padding: "1px 5px",
+                            minBlockSize: "24px",
+                            fontSize: "10px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          [{cid}]
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div hidden={!showFeedback} data-testid="inspector-section-feedback">
+        <section
+          style={{
+            borderBottom: "1px solid var(--fc-border, #1e2d45)",
+            paddingBottom: "16px",
+          }}
+        >
+          <h3 style={{ margin: "0 0 10px 0", fontSize: "14px", fontWeight: 600, color: "var(--fc-text-primary, #f1f5f9)" }}>
+            Phản hồi của điều tra viên
+          </h3>
+          <form onSubmit={handleFeedbackSubmit} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div>
+              <label
+                htmlFor={analystInputId}
+                style={{ display: "block", fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)", marginBottom: "3px" }}
+              >
+                Mã điều tra viên (Analyst ID) *:
+              </label>
+              <input
+                id={analystInputId}
+                type="text"
+                placeholder="VD: analyst_01"
+                value={analystId}
+                onChange={(e) => onAnalystIdChange(e.target.value)}
+                disabled={isMutating || isSubmittingFeedback}
+                className="fc-input"
+                style={{ width: "100%" }}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={dispositionSelectId}
+                style={{ display: "block", fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)", marginBottom: "3px" }}
+              >
+                Kết luận xử lý (Disposition):
+              </label>
+              <select
+                id={dispositionSelectId}
+                value={disposition}
+                onChange={(e) => setDisposition(e.target.value as Disposition)}
+                disabled={isMutating || isSubmittingFeedback}
+                className="fc-input"
+                style={{ width: "100%" }}
+              >
+                <option value="CONFIRMED_SUSPICIOUS">CONFIRMED_SUSPICIOUS (Xác nhận đáng ngờ)</option>
+                <option value="FALSE_POSITIVE">FALSE_POSITIVE (Cảnh báo giả)</option>
+                <option value="ESCALATE">ESCALATE (Báo cáo cấp cao hơn)</option>
+                <option value="INSUFFICIENT_EVIDENCE">INSUFFICIENT_EVIDENCE (Chưa đủ chứng cứ)</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor={rationaleTextareaId}
+                style={{ display: "block", fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)", marginBottom: "3px" }}
+              >
+                Lý do đánh giá (Rationale) *:
+              </label>
+              <textarea
+                id={rationaleTextareaId}
+                rows={3}
+                placeholder="Nhập nhận định điều tra chuyên môn..."
+                value={rationale}
+                onChange={(e) => setRationale(e.target.value)}
+                disabled={isMutating || isSubmittingFeedback}
+                className="fc-input"
+                style={{ width: "100%", resize: "vertical" }}
+              />
+            </div>
+
+            {feedbackError && (
+              <div style={{ color: "var(--fc-risk-high, #f43f5e)", fontSize: "11px" }}>{feedbackError}</div>
+            )}
+            {feedbackSuccess && (
+              <div style={{ color: "var(--fc-risk-low, #10b981)", fontSize: "11px", fontWeight: 600 }}>
+                Đã lưu phản hồi thành công!
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isMutating || isSubmittingFeedback || !analystId.trim()}
+              className="fc-btn fc-btn-primary"
+              style={{ padding: "8px 14px" }}
+            >
+              {isSubmittingFeedback ? "Đang gửi..." : "Gửi đánh giá vụ án"}
+            </button>
+          </form>
+
+          <div
+            className="fc-feedback-timeline"
+            data-testid="feedback-history-list"
+            style={{ marginTop: "14px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: "12px", color: "var(--fc-text-secondary, #cbd5e1)" }}>
+                Lịch sử Phán quyết ({feedbackHistory.length})
+              </strong>
+            </div>
+
+            {feedbackHistory.length === 0 ? (
+              <div style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
+                Chưa có phán quyết nào được ghi nhận cho hồ sơ này.
+              </div>
+            ) : (
+              feedbackHistory.map((ev) => (
+                <div key={ev.eventId} className="fc-feedback-item">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                    <span className={dispositionToneClass(ev.disposition)}>{ev.disposition}</span>
+                    <span className="fc-status-pill">{ev.adjudicationStatus}</span>
+                  </div>
+                  <div style={{ fontSize: "12px", color: "var(--fc-text-primary, #f1f5f9)", lineHeight: 1.45 }}>
+                    {ev.reason}
+                  </div>
+                  <div
+                    className="fc-mono"
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: "10px",
+                      color: "var(--fc-text-muted, #94a3b8)",
+                    }}
+                  >
+                    <span>ĐTV: {ev.analystId}</span>
+                    <span>{formatEventTime(ev.createdAt)}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
+      <div hidden={!showSelection}>
+        <details style={{ fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)", cursor: "pointer" }}>
+          <summary><strong>Danh sách thực thể và giao dịch</strong></summary>
+          <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" }}>
+            <div><strong>Nút ({trace.nodes.length}):</strong></div>
+            {trace.nodes.map((n) => (
+              <div
+                key={n.nodeId}
+                onClick={() => onSelection({ kind: "node", id: n.nodeId })}
+                style={{ cursor: "pointer", color: "var(--fc-accent, #38bdf8)" }}
+              >
+                • {n.accountHolderName ?? n.nodeId} ({n.entityType})
+              </div>
+            ))}
+            <div style={{ marginTop: "6px" }}><strong>Giao dịch ({trace.edges.length}):</strong></div>
+            {trace.edges.map((e) => (
+              <div
+                key={e.edgeId}
+                onClick={() => onSelection({ kind: "edge", id: e.edgeId })}
+                style={{ cursor: "pointer", color: "var(--fc-pin, #c084fc)" }}
+              >
+                • {e.edgeId}: {e.source} → {e.target}
+              </div>
+            ))}
+          </div>
+        </details>
+      </div>
     </aside>
   );
 };

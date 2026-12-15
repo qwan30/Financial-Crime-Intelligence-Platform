@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 from fincrime.feasibility.resources import collect_resource_profile
 
@@ -12,6 +15,14 @@ def _existing_directory(value: str) -> Path:
     if not workspace.is_dir():
         raise argparse.ArgumentTypeError("workspace must be an existing directory")
     return workspace
+
+
+def _redact_database_url(database_url: str) -> str:
+    if "@" not in database_url:
+        return database_url
+    from sqlalchemy.engine import make_url
+
+    return make_url(database_url).render_as_string(hide_password=True)
 
 
 def main() -> int:
@@ -32,6 +43,51 @@ def main() -> int:
     pilot.add_argument("--processed-bytes", type=int, required=True)
     pilot.add_argument("--temporary-bytes", type=int, required=True)
     pilot.add_argument("--headroom-bytes", type=int, required=True)
+
+    from fincrime.tracing.snapshots import validate_contained_path
+
+    import_p = subparsers.add_parser("trace-import-amlsim")
+    import_p.add_argument("--archive", type=validate_contained_path, required=True)
+    import_p.add_argument("--manifest", type=validate_contained_path, required=True)
+    import_p.add_argument("--output", type=validate_contained_path, required=True)
+    import_p.add_argument("--observation-start", required=True)
+    import_p.add_argument("--tick-seconds", type=int, required=True)
+
+    trace_p = subparsers.add_parser("trace")
+    trace_p.add_argument("--artifact", type=validate_contained_path, required=True)
+    trace_p.add_argument("--lineage", type=validate_contained_path, required=True)
+    trace_p.add_argument("--cutoff", required=True)
+    trace_p.add_argument("--account", default=None)
+    trace_p.add_argument("--transaction", default=None)
+    trace_p.add_argument("--direction", choices=["forward", "backward", "both"], required=True)
+    trace_p.add_argument("--window-start", required=True)
+    trace_p.add_argument("--window-end", required=True)
+    trace_p.add_argument("--max-gap-seconds", type=int, default=None)
+    trace_p.add_argument("--max-hops", type=int, default=4)
+    trace_p.add_argument("--max-edges", type=int, default=100)
+    trace_p.add_argument("--output", type=validate_contained_path, default=None)
+
+    default_db_url = os.getenv("DATABASE_URL") or "sqlite:///data/fincrime_local.db"
+
+    import_canvas_p = subparsers.add_parser("import-canvas")
+    import_canvas_p.add_argument(
+        "--fixture",
+        type=Path,
+        default=Path("tests/fixtures/forensic_canvas.json"),
+    )
+    import_canvas_p.add_argument("--database-url", default=default_db_url)
+
+    seed_alerts_p = subparsers.add_parser("seed-alert-cases")
+    seed_alerts_p.add_argument(
+        "--archive",
+        type=Path,
+        default=Path("data/raw/amlsim/sample/20K_fanin200.tgz"),
+    )
+    seed_alerts_p.add_argument("--database-url", default=default_db_url)
+    seed_alerts_p.add_argument("--top-k", type=int, default=5)
+    seed_alerts_p.add_argument("--cutoff-tick", type=int, default=100)
+    seed_alerts_p.add_argument("--max-rows", type=int, default=15000)
+    seed_alerts_p.add_argument("--include-demo-fixture", action="store_true")
 
     args = parser.parse_args()
 
@@ -57,6 +113,56 @@ def main() -> int:
             safety_headroom_bytes=args.headroom_bytes,
         )
         print(evidence.model_dump_json(indent=2))
+        return 0
+    if args.command == "trace-import-amlsim":
+        from fincrime.tracing.cli import handle_trace_import_amlsim
+
+        return handle_trace_import_amlsim(args)
+    if args.command == "trace":
+        from fincrime.tracing.cli import handle_trace
+
+        return handle_trace(args)
+    if args.command == "import-canvas":
+        from fincrime.cases.import_canvas import import_canvas_case
+
+        fixture_path: Path = args.fixture
+        raw_fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        snapshot_hash = import_canvas_case(fixture_path, args.database_url)
+        print(
+            json.dumps(
+                {
+                    "case_id": raw_fixture["caseId"],
+                    "snapshot_hash": snapshot_hash,
+                    "database_url": _redact_database_url(args.database_url),
+                },
+                indent=2,
+            )
+        )
+        return 0
+    if args.command == "seed-alert-cases":
+        from fincrime.cases.alert_bridge import seed_cases_from_amlsim_archive
+
+        summaries = seed_cases_from_amlsim_archive(
+            args.archive,
+            database_url=args.database_url,
+            cutoff_tick=args.cutoff_tick,
+            max_rows=args.max_rows,
+            top_k=args.top_k,
+        )
+        payload: dict[str, Any] = {
+            "database_url": _redact_database_url(args.database_url),
+            "seeded_count": len(summaries),
+            "cases": [json.loads(summary.model_dump_json()) for summary in summaries],
+        }
+        if args.include_demo_fixture:
+            from fincrime.cases.import_canvas import import_canvas_case
+
+            demo_fixture = Path("tests/fixtures/forensic_canvas.json")
+            demo_raw = json.loads(demo_fixture.read_text(encoding="utf-8"))
+            demo_hash = import_canvas_case(demo_fixture, args.database_url)
+            payload["demo_fixture_case_id"] = demo_raw["caseId"]
+            payload["demo_fixture_snapshot_hash"] = demo_hash
+        print(json.dumps(payload, indent=2))
         return 0
     return 2
 

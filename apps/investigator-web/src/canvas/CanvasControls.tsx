@@ -55,9 +55,12 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
   const thresholdInputId = useId();
   const timelineInputId = useId();
 
-  // Keyboard shortcut handler
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
+      if (typeof document !== "undefined" && document.querySelector("dialog[open]")) {
+        return;
+      }
+
       const element = event.target instanceof Element ? event.target : null;
       const editing = element?.closest(
         "input,textarea,select,[contenteditable='true'],[role='textbox']"
@@ -107,7 +110,6 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 
-  // Timeline formatted string
   const formattedTime = useMemo(() => {
     if (view.cutoffMs === null) return "Chưa có dữ liệu thời gian";
     const d = new Date(view.cutoffMs);
@@ -136,94 +138,84 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
 
   return (
     <>
-      {/* Top Floating Toolbar */}
       <div
         className="canvas-toolbar"
         data-testid="canvas-toolbar"
         style={{
           position: "absolute",
-          top: "16px",
-          left: "16px",
+          top: "14px",
+          left: "14px",
           zIndex: 10,
           display: "flex",
           alignItems: "center",
           flexWrap: "wrap",
-          gap: "10px",
-          background: "rgba(15, 23, 42, 0.92)",
-          backdropFilter: "blur(8px)",
-          border: "1px solid #334155",
-          borderRadius: "8px",
-          padding: "8px 14px",
-          boxShadow: "0 4px 16px rgba(0, 0, 0, 0.4)",
-          color: "#f8fafc",
-          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-          fontSize: "13px",
+          gap: "8px",
+          background: "var(--fc-bg-panel, #0b111e)",
+          border: "1px solid var(--fc-border-strong, #334868)",
+          borderRadius: "var(--fc-radius-md, 6px)",
+          padding: "6px 12px",
+          boxShadow: "0 6px 20px rgba(0, 0, 0, 0.55)",
+          color: "var(--fc-text-primary, #f1f5f9)",
+          fontSize: "12px",
         }}
       >
-        {/* Layout Buttons */}
-        <div style={{ display: "flex", gap: "4px", background: "#0f172a", borderRadius: "6px", padding: "2px" }}>
-          <button
-            type="button"
-            className="canvas-btn"
-            style={{
-              background: view.layout === "causal" ? "#2563eb" : "transparent",
-              color: "#f8fafc",
-              border: "none",
-              borderRadius: "4px",
-              padding: "4px 10px",
-              cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 500,
-            }}
-            onClick={() => onLayout("causal")}
-            aria-pressed={view.layout === "causal"}
-            title="Bố cục Nguyên nhân (Phím 1)"
-          >
-            Causal (1)
-          </button>
-          <button
-            type="button"
-            className="canvas-btn"
-            style={{
-              background: view.layout === "cose" ? "#2563eb" : "transparent",
-              color: "#f8fafc",
-              border: "none",
-              borderRadius: "4px",
-              padding: "4px 10px",
-              cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 500,
-            }}
-            onClick={() => onLayout("cose")}
-            aria-pressed={view.layout === "cose"}
-            title="Bố cục CoSE (Phím 2)"
-          >
-            CoSE (2)
-          </button>
-          <button
-            type="button"
-            className="canvas-btn"
-            style={{
-              background: view.layout === "concentric" ? "#2563eb" : "transparent",
-              color: "#f8fafc",
-              border: "none",
-              borderRadius: "4px",
-              padding: "4px 10px",
-              cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 500,
-            }}
-            onClick={() => onLayout("concentric")}
-            aria-pressed={view.layout === "concentric"}
-            title="Bố cục Đồng tâm (Phím 3)"
-          >
-            Concentric (3)
-          </button>
+        <div
+          style={{
+            display: "flex",
+            gap: "2px",
+            background: "var(--fc-bg-root, #060911)",
+            border: "1px solid var(--fc-border, #1e2d45)",
+            borderRadius: "var(--fc-radius-sm, 4px)",
+            padding: "2px",
+          }}
+        >
+          {(
+            [
+              { key: "causal", label: "Causal (1)", title: "Bố cục Nguyên nhân (Phím 1)" },
+              { key: "cose", label: "CoSE (2)", title: "Bố cục CoSE (Phím 2)" },
+              { key: "concentric", label: "Concentric (3)", title: "Bố cục Đồng tâm (Phím 3)" },
+            ] as const
+          ).map((item) => {
+            const active = view.layout === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className="canvas-btn"
+                style={{
+                  background: active ? "var(--fc-action-bg, #0284c7)" : "transparent",
+                  color: active ? "#ffffff" : "var(--fc-text-secondary, #cbd5e1)",
+                  border: "none",
+                  borderRadius: "var(--fc-radius-xs, 3px)",
+                  padding: "4px 9px",
+                  minBlockSize: "26px",
+                  cursor: "pointer",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                }}
+                onClick={() => onLayout(item.key)}
+                aria-pressed={active}
+                title={item.title}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Amount Threshold Slider */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", borderLeft: "1px solid #334155", paddingLeft: "10px" }}>
-          <label htmlFor={thresholdInputId} style={{ color: "#94a3b8", fontSize: "12px", whiteSpace: "nowrap" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            borderLeft: "1px solid var(--fc-border, #1e2d45)",
+            paddingLeft: "10px",
+          }}
+        >
+          <label
+            htmlFor={thresholdInputId}
+            style={{ color: "var(--fc-text-muted, #94a3b8)", fontSize: "12px", whiteSpace: "nowrap" }}
+          >
             Ngưỡng (VND):
           </label>
           <input
@@ -235,92 +227,90 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
             value={view.amountThresholdVnd}
             onChange={(e) => onAmount(Number(e.target.value))}
             aria-valuetext={thresholdLabel}
-            style={{ width: "100px", cursor: "pointer" }}
+            style={{ width: "96px", cursor: "pointer", accentColor: "var(--fc-accent, #38bdf8)" }}
           />
-          <span style={{ minWidth: "55px", fontFamily: "monospace", fontSize: "12px", color: "#38bdf8" }}>
+          <span
+            className="fc-mono"
+            style={{
+              minWidth: "56px",
+              fontSize: "12px",
+              color: "var(--fc-accent, #38bdf8)",
+            }}
+          >
             {thresholdLabel}
           </span>
         </div>
 
-        {/* Fit Button */}
         <button
           type="button"
-          className="canvas-btn"
+          className="fc-btn canvas-btn"
           onClick={onFit}
           title="Phóng vừa khung hình (F)"
-          style={{
-            background: "#1e293b",
-            border: "1px solid #475569",
-            color: "#f8fafc",
-            borderRadius: "6px",
-            padding: "5px 10px",
-            cursor: "pointer",
-            fontSize: "12px",
-          }}
         >
           Phóng vừa (F)
         </button>
 
-        {/* Expand Hop Button */}
         <button
           type="button"
-          className="canvas-btn"
+          className="fc-btn canvas-btn"
           disabled={!canExpand || expanding}
           onClick={onExpand}
           title="Mở rộng Hop tiếp theo"
-          style={{
-            background: canExpand && !expanding ? "#1e293b" : "#0f172a",
-            border: "1px solid #475569",
-            color: canExpand && !expanding ? "#f8fafc" : "#64748b",
-            borderRadius: "6px",
-            padding: "5px 10px",
-            cursor: canExpand && !expanding ? "pointer" : "not-allowed",
-            fontSize: "12px",
-          }}
         >
           {expanding ? "Đang mở rộng..." : "Mở rộng Hop"}
         </button>
 
-        {/* Restore Hidden Button */}
         {hiddenCount > 0 && (
           <button
             type="button"
-            className="canvas-btn"
+            className="fc-btn fc-btn-primary canvas-btn"
             onClick={onRestoreHidden}
-            style={{
-              background: "#3b82f6",
-              border: "none",
-              color: "#ffffff",
-              borderRadius: "6px",
-              padding: "5px 10px",
-              cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 500,
-            }}
           >
             Khôi phục ({hiddenCount})
           </button>
         )}
 
-        {/* Status Indicators */}
-        <div style={{ display: "flex", gap: "8px", borderLeft: "1px solid #334155", paddingLeft: "10px", color: "#94a3b8", fontSize: "11px" }}>
+        <div
+          className="fc-tabular"
+          style={{
+            display: "flex",
+            gap: "8px",
+            borderLeft: "1px solid var(--fc-border, #1e2d45)",
+            paddingLeft: "10px",
+            color: "var(--fc-text-muted, #94a3b8)",
+            fontSize: "11px",
+          }}
+        >
           <span>{totalLoadedEdges} giao dịch</span>
           {isTruncated && (
-            <span style={{ color: "#f59e0b", fontWeight: 600 }}>
+            <span style={{ color: "var(--fc-risk-med, #f59e0b)", fontWeight: 600 }}>
               Giới hạn 100 giao dịch
             </span>
           )}
           {unknownTimeCount > 0 && (
-            <span style={{ color: "#f59e0b" }}>
+            <span style={{ color: "var(--fc-risk-med, #f59e0b)" }}>
               {unknownTimeCount} không rõ thời gian
             </span>
           )}
         </div>
 
-        {/* Keyboard shortcut guide */}
-        <details style={{ cursor: "pointer", fontSize: "11px", color: "#64748b" }}>
+        <details style={{ cursor: "pointer", fontSize: "11px", color: "var(--fc-text-muted, #94a3b8)" }}>
           <summary>Phím tắt</summary>
-          <div style={{ position: "absolute", top: "100%", left: 0, marginTop: "6px", background: "#0f172a", border: "1px solid #334155", borderRadius: "6px", padding: "8px 12px", width: "240px", color: "#cbd5e1" }}>
+          <div
+            style={{
+              position: "absolute",
+              top: "100%",
+              left: 0,
+              marginTop: "6px",
+              background: "var(--fc-bg-panel, #0b111e)",
+              border: "1px solid var(--fc-border-strong, #334868)",
+              borderRadius: "var(--fc-radius-md, 6px)",
+              padding: "8px 12px",
+              width: "248px",
+              color: "var(--fc-text-secondary, #cbd5e1)",
+              boxShadow: "0 8px 20px rgba(0, 0, 0, 0.6)",
+            }}
+          >
             <div><strong>Space:</strong> Phát / Tạm dừng</div>
             <div><strong>F:</strong> Phóng vừa</div>
             <div><strong>P:</strong> Ghim / Bỏ ghim SAR giao dịch</div>
@@ -331,7 +321,6 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
         </details>
       </div>
 
-      {/* Bottom 64px Timeline */}
       <div
         className="canvas-timeline"
         data-testid="canvas-timeline"
@@ -340,57 +329,57 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
           bottom: 0,
           left: 0,
           width: "100%",
-          height: "64px",
-          background: "rgba(10, 15, 29, 0.95)",
-          backdropFilter: "blur(12px)",
-          borderTop: "1px solid #1e293b",
+          height: "60px",
+          background: "var(--fc-bg-panel, #0b111e)",
+          borderTop: "1px solid var(--fc-border, #1e2d45)",
           boxSizing: "border-box",
-          padding: "0 20px",
+          padding: "0 18px",
           display: "flex",
           alignItems: "center",
-          gap: "16px",
+          gap: "14px",
           zIndex: 10,
-          color: "#f8fafc",
-          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          color: "var(--fc-text-primary, #f1f5f9)",
         }}
       >
-        {/* Play/Pause Button */}
         <button
           type="button"
           onClick={onPlay}
           aria-label={playing ? "Tạm dừng phát dòng tiền" : "Phát lại dòng tiền"}
+          className="fc-btn fc-btn-primary"
           style={{
-            background: "#2563eb",
-            color: "#ffffff",
-            border: "none",
-            borderRadius: "6px",
-            width: "36px",
-            height: "36px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            fontSize: "16px",
-            fontWeight: "bold",
+            width: "34px",
+            height: "34px",
+            padding: 0,
+            fontSize: "14px",
           }}
         >
           {playing ? "⏸" : "▶"}
         </button>
 
-        {/* Speed Selector */}
-        <div style={{ display: "flex", gap: "2px", background: "#1e293b", borderRadius: "6px", padding: "2px" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: "2px",
+            background: "var(--fc-bg-root, #060911)",
+            border: "1px solid var(--fc-border, #1e2d45)",
+            borderRadius: "var(--fc-radius-sm, 4px)",
+            padding: "2px",
+          }}
+        >
           {([1, 2, 4] as const).map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => onSpeed(s)}
               aria-pressed={speed === s}
+              className="fc-tabular"
               style={{
-                background: speed === s ? "#3b82f6" : "transparent",
-                color: "#f8fafc",
+                background: speed === s ? "var(--fc-action-bg, #0284c7)" : "transparent",
+                color: speed === s ? "#ffffff" : "var(--fc-text-secondary, #cbd5e1)",
                 border: "none",
-                borderRadius: "4px",
-                padding: "4px 8px",
+                borderRadius: "var(--fc-radius-xs, 3px)",
+                padding: "3px 8px",
+                minBlockSize: "24px",
                 fontSize: "11px",
                 fontWeight: 600,
                 cursor: "pointer",
@@ -401,9 +390,16 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
           ))}
         </div>
 
-        {/* Timeline Slider */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "2px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "#94a3b8" }}>
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "3px" }}>
+          <div
+            className="fc-mono"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              fontSize: "11px",
+              color: "var(--fc-text-muted, #94a3b8)",
+            }}
+          >
             <span>{formattedTime}</span>
             <span>{timelinePercent}%</span>
           </div>
@@ -417,7 +413,12 @@ export const CanvasControls: React.FC<CanvasControlsProps> = ({
             value={view.cutoffMs ?? timeMin ?? 0}
             onChange={(e) => onCutoff(Number(e.target.value))}
             aria-valuetext={`${formattedTime} (${timelinePercent}%)`}
-            style={{ width: "100%", cursor: "pointer", height: "6px" }}
+            style={{
+              width: "100%",
+              cursor: "pointer",
+              height: "6px",
+              accentColor: "var(--fc-accent, #38bdf8)",
+            }}
           />
         </div>
       </div>

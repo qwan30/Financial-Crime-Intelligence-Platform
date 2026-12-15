@@ -2,13 +2,13 @@
   "config": {
     "argv": [
       "C:\\Program Files\\nodejs\\node.exe",
-      "D:\\projects\\financial-crime-intelligence-platform\\apps\\investigator-web\\node_modules\\@playwright\\test\\cli.js",
+      "d:\\projects\\financial-crime-intelligence-platform\\apps\\investigator-web\\node_modules\\@playwright\\test\\cli.js",
       "test"
     ],
-    "configFile": "D:\\projects\\financial-crime-intelligence-platform\\apps\\investigator-web\\playwright.config.ts",
-    "rootDir": "D:/projects/financial-crime-intelligence-platform/apps/investigator-web/e2e",
+    "configFile": "d:\\projects\\financial-crime-intelligence-platform\\apps\\investigator-web\\playwright.config.ts",
+    "rootDir": "d:/projects/financial-crime-intelligence-platform/apps/investigator-web/e2e",
     "failOnFlakyTests": false,
-    "forbidOnly": true,
+    "forbidOnly": false,
     "fullyParallel": true,
     "globalSetup": null,
     "globalTeardown": null,
@@ -22,7 +22,7 @@
     "preserveOutput": "always",
     "projects": [
       {
-        "outputDir": "D:/projects/financial-crime-intelligence-platform/apps/investigator-web/test-results",
+        "outputDir": "d:/projects/financial-crime-intelligence-platform/apps/investigator-web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -30,7 +30,7 @@
         },
         "id": "chromium-1440",
         "name": "chromium-1440",
-        "testDir": "D:/projects/financial-crime-intelligence-platform/apps/investigator-web/e2e",
+        "testDir": "d:/projects/financial-crime-intelligence-platform/apps/investigator-web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.@(spec|test).?(c|m)[jt]s?(x)"
@@ -38,7 +38,7 @@
         "timeout": 30000
       },
       {
-        "outputDir": "D:/projects/financial-crime-intelligence-platform/apps/investigator-web/test-results",
+        "outputDir": "d:/projects/financial-crime-intelligence-platform/apps/investigator-web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -46,7 +46,7 @@
         },
         "id": "chromium-1920",
         "name": "chromium-1920",
-        "testDir": "D:/projects/financial-crime-intelligence-platform/apps/investigator-web/e2e",
+        "testDir": "d:/projects/financial-crime-intelligence-platform/apps/investigator-web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.@(spec|test).?(c|m)[jt]s?(x)"
@@ -80,7 +80,7 @@
     "webServer": {
       "command": "npm run preview -- --port 4173",
       "url": "http://localhost:4173",
-      "reuseExistingServer": false,
+      "reuseExistingServer": true,
       "timeout": 120000
     }
   },
@@ -114,12 +114,12 @@
                       "workerIndex": 0,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 4814,
+                      "duration": 3680,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-09-10T11:49:22.527Z",
+                      "startTime": "2026-11-18T01:41:37.088Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -148,12 +148,12 @@
                       "workerIndex": 1,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 3378,
+                      "duration": 3921,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-09-10T11:49:30.455Z",
+                      "startTime": "2026-11-18T01:41:48.383Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -164,6 +164,91 @@
               "id": "d0d6a79cad3c2a550dba-3cc226fb8766f68d484a",
               "file": "forensic-canvas.spec.ts",
               "line": 839,
+              "column": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "live-fullstack.spec.ts",
+      "file": "live-fullstack.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "Live Zero-Mock Full-Stack Investigator Journey",
+          "file": "live-fullstack.spec.ts",
+          "line": 7,
+          "column": 6,
+          "specs": [
+            {
+              "title": "completes end-to-end triage, TraceLab graph load, SAR pinning, feedback persistence, SAR export, and metrics telemetry",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium-1440",
+                  "projectName": "chromium-1440",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 3935,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-11-18T01:41:41.090Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "2dab1bdb25b20e67c02e-003605b555db46e0aa09",
+              "file": "live-fullstack.spec.ts",
+              "line": 13,
+              "column": 3
+            },
+            {
+              "title": "completes end-to-end triage, TraceLab graph load, SAR pinning, feedback persistence, SAR export, and metrics telemetry",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium-1920",
+                  "projectName": "chromium-1920",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 3041,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-11-18T01:41:52.688Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "2dab1bdb25b20e67c02e-e20ac66351d229e6c1d3",
+              "file": "live-fullstack.spec.ts",
+              "line": 13,
               "column": 3
             }
           ]
@@ -199,12 +284,12 @@
                       "workerIndex": 0,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 566,
+                      "duration": 727,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-09-10T11:49:27.504Z",
+                      "startTime": "2026-11-18T01:41:45.070Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -233,12 +318,12 @@
                       "workerIndex": 0,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 558,
+                      "duration": 760,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-09-10T11:49:28.086Z",
+                      "startTime": "2026-11-18T01:41:45.819Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -267,12 +352,12 @@
                       "workerIndex": 1,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 471,
+                      "duration": 722,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-09-10T11:49:34.003Z",
+                      "startTime": "2026-11-18T01:41:55.757Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -301,12 +386,12 @@
                       "workerIndex": 1,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 529,
+                      "duration": 719,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-09-10T11:49:34.486Z",
+                      "startTime": "2026-11-18T01:41:56.500Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -326,9 +411,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-09-10T11:49:19.297Z",
-    "duration": 16668.713,
-    "expected": 6,
+    "startTime": "2026-11-18T01:41:35.398Z",
+    "duration": 21973.463,
+    "expected": 8,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0
