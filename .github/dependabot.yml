@@ -13,10 +13,3 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-
-  # 3. Automatically update Frontend Packages (when apps/investigator-web exists)
-  - package-ecosystem: "npm"
-    directory: "/apps/investigator-web"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5

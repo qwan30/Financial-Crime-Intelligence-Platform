@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any
 
 from fincrime.feasibility.resources import collect_resource_profile
 
@@ -69,14 +68,6 @@ def main() -> int:
 
     default_db_url = os.getenv("DATABASE_URL") or "sqlite:///data/fincrime_local.db"
 
-    import_canvas_p = subparsers.add_parser("import-canvas")
-    import_canvas_p.add_argument(
-        "--fixture",
-        type=Path,
-        default=Path("tests/fixtures/forensic_canvas.json"),
-    )
-    import_canvas_p.add_argument("--database-url", default=default_db_url)
-
     seed_alerts_p = subparsers.add_parser("seed-alert-cases")
     seed_alerts_p.add_argument(
         "--archive",
@@ -87,7 +78,6 @@ def main() -> int:
     seed_alerts_p.add_argument("--top-k", type=int, default=5)
     seed_alerts_p.add_argument("--cutoff-tick", type=int, default=100)
     seed_alerts_p.add_argument("--max-rows", type=int, default=15000)
-    seed_alerts_p.add_argument("--include-demo-fixture", action="store_true")
 
     args = parser.parse_args()
 
@@ -122,23 +112,6 @@ def main() -> int:
         from fincrime.tracing.cli import handle_trace
 
         return handle_trace(args)
-    if args.command == "import-canvas":
-        from fincrime.cases.import_canvas import import_canvas_case
-
-        fixture_path: Path = args.fixture
-        raw_fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-        snapshot_hash = import_canvas_case(fixture_path, args.database_url)
-        print(
-            json.dumps(
-                {
-                    "case_id": raw_fixture["caseId"],
-                    "snapshot_hash": snapshot_hash,
-                    "database_url": _redact_database_url(args.database_url),
-                },
-                indent=2,
-            )
-        )
-        return 0
     if args.command == "seed-alert-cases":
         from fincrime.cases.alert_bridge import seed_cases_from_amlsim_archive
 
@@ -149,19 +122,11 @@ def main() -> int:
             max_rows=args.max_rows,
             top_k=args.top_k,
         )
-        payload: dict[str, Any] = {
+        payload = {
             "database_url": _redact_database_url(args.database_url),
             "seeded_count": len(summaries),
             "cases": [json.loads(summary.model_dump_json()) for summary in summaries],
         }
-        if args.include_demo_fixture:
-            from fincrime.cases.import_canvas import import_canvas_case
-
-            demo_fixture = Path("tests/fixtures/forensic_canvas.json")
-            demo_raw = json.loads(demo_fixture.read_text(encoding="utf-8"))
-            demo_hash = import_canvas_case(demo_fixture, args.database_url)
-            payload["demo_fixture_case_id"] = demo_raw["caseId"]
-            payload["demo_fixture_snapshot_hash"] = demo_hash
         print(json.dumps(payload, indent=2))
         return 0
     return 2

@@ -1,14 +1,14 @@
-# Local Release Runbook
+# Local backend release checks
 
-This runbook defines the authoritative 10-step verification sequence required to produce a valid `ReleaseManifest` and qualify for Production Certification under SLP Governance.
+Run from the repository root with Python 3.12, uv and Docker Compose. Use synthetic data and a disposable database. Keep credentials and release evidence outside the Git tree.
 
-1. **Working Tree Cleanliness:** Record `rtk git rev-parse HEAD` and verify working tree has zero untracked or uncommitted changes.
-2. **Python Test Suite:** Execute `rtk uv run pytest -q` and verify 100% pass rate.
-3. **Python Lint Suite:** Execute `rtk uv run ruff check .` with zero violations.
-4. **Python Type Safety:** Execute `rtk uv run mypy src` in strict mode with zero errors.
-5. **Frontend Suite:** Run `rtk npm test -- --run && rtk npm run build` inside `apps/investigator-web/`.
-6. **Infrastructure Config:** Ensure `infra/.env.example` is populated with `POSTGRES_PASSWORD` and execute `rtk docker compose -f infra/docker-compose.yml config`.
-7. **Replay Determinism:** Execute deterministic streaming replay fixture twice and verify bitwise identical `ReplayState`.
-8. **Parity Check:** Confirm offline and online scoring paths return identical values on the same event prefix.
-9. **Budget & Drift Evaluation:** Verify LLM agent evaluation under `LLM_OFF` and check PSI drift metrics are strictly bounded below threshold.
-10. **Manifest Generation:** Generate `ReleaseManifest` binding exact SHA-256 hashes of all mandatory status-specific artifacts and record final status in `.orchestration/decision-log.md`.
+1. Record `git rev-parse HEAD` and `git status --short`. Resolve outstanding changes before signing a release.
+2. Run `uv lock --check` and `uv sync --locked`. Follow the [sample setup](../../README.md#prepare-the-amlsim-sample) to fetch and verify the AMLSim archive. Clear `DATABASE_URL`, `DEEPSEEK_API_KEY` and any local API auth overrides for the test process.
+3. Set `TEST_DATABASE_URL` to a disposable PostgreSQL 17 database using `postgresql+psycopg://`. The test user needs permission to create schemas. Run `uv run pytest -q -rs --junitxml=pytest-report.xml`. Require zero failures, errors and skips. Without the URL the PostgreSQL tests skip. CI runs those tests separately in the PostgreSQL job.
+4. Validate the receipt with `uv run python -c "from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; assert verify_junit_xml_receipt(Path('pytest-report.xml'))"`. Check the skip count separately.
+5. Run `uv run ruff format --check src apps research tests migrations`, `uv run ruff check .` and `uv run mypy src apps research migrations`.
+6. Run `uv run fincrime seed-alert-cases --database-url sqlite:///data/release-check.db --top-k 5` against a fresh file. Set `DATABASE_URL` to that same URL and start the [Case API](../../README.md#run-the-case-api). Compare the IDs in `GET /cases` with the CLI result. Open one workbench, pin an edge with the current `If-Match` value, submit feedback and read the SAR draft. Check `uv run pytest -q tests/api/test_e2e_endpoints.py` in a separate shell with a clean test environment.
+7. Run `uv build`. Set a local `POSTGRES_PASSWORD` and run `docker compose -f infra/docker-compose.yml --profile app config --quiet`. The application service is `case-api` on loopback port 8000. Stop the local Uvicorn process before starting the container on that port.
+8. Run `uv run pytest -q tests/streaming/test_replay.py tests/streaming/test_scoring_parity.py`. Check deterministic replay and offline/online parity on the same event prefix.
+9. Run `uv run pytest -q tests/agent tests/monitoring`. Review the actual evaluation report for budget and provider-off behavior and check PSI against the configured drift threshold.
+10. Use [the release module](../../src/fincrime/release/manifest.py) to build and verify a `ReleaseManifest` with the recorded Git SHA, receipt and exact SHA-256 inventory. `RESEARCH_RELEASE` requires the dataset, split, feature config, model weights and trace report. `FULL_PRODUCT_RELEASE` also requires the agent evaluation, streaming replay log and drift report. Record the decision and evidence paths. A passing test suite alone cannot establish model quality or production readiness.

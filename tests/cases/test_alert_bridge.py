@@ -16,7 +16,6 @@ from fincrime.cases.alert_bridge import (
     bridge_events_to_cases,
     seed_cases_from_amlsim_archive,
 )
-from fincrime.cases.import_canvas import import_canvas_case
 from fincrime.data.provenance import sha256_file
 from fincrime.evidence.models import EvidenceCategory, EvidencePolarity
 from fincrime.graph.events import TransactionEvent
@@ -228,35 +227,7 @@ def test_seed_cases_from_amlsim_archive_and_hash_guard(tmp_path: Path) -> None:
     assert summaries[0].seed_entity == "500"
 
 
-def test_import_canvas_sqlite_and_cli_subcommands(tmp_path: Path) -> None:
-    db_path = tmp_path / "cli_cases.db"
-    db_url = f"sqlite:///{db_path.as_posix()}"
-    fixture_path = Path("tests/fixtures/forensic_canvas.json")
-
-    snap_hash = import_canvas_case(fixture_path, db_url)
-    assert len(snap_hash) == 64
-    assert import_canvas_case(fixture_path, db_url) == snap_hash
-
-    proc_import = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "fincrime.cli",
-            "import-canvas",
-            "--fixture",
-            str(fixture_path),
-            "--database-url",
-            db_url,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_import.returncode == 0, proc_import.stderr
-    import_out = json.loads(proc_import.stdout)
-    assert import_out["case_id"] == "canvas_vn_01"
-    assert import_out["database_url"] == db_url
-
+def test_seed_alert_cases_cli_persists_only_ranked_accounts(tmp_path: Path) -> None:
     archive_path = tmp_path / "cli_amlsim.tgz"
     _write_synthetic_amlsim_tgz(archive_path)
     seed_db_url = f"sqlite:///{(tmp_path / 'cli_seed.db').as_posix()}"
@@ -277,7 +248,6 @@ def test_import_canvas_sqlite_and_cli_subcommands(tmp_path: Path) -> None:
             "10",
             "--max-rows",
             "100",
-            "--include-demo-fixture",
         ],
         capture_output=True,
         text=True,
@@ -286,12 +256,15 @@ def test_import_canvas_sqlite_and_cli_subcommands(tmp_path: Path) -> None:
     assert proc_seed.returncode == 0, proc_seed.stderr
     seed_out = json.loads(proc_seed.stdout)
     assert len(seed_out["cases"]) == 2
-    assert seed_out["demo_fixture_case_id"] == "canvas_vn_01"
+    assert seed_out["seeded_count"] == 2
+    assert seed_out["database_url"] == seed_db_url
 
     engine = create_engine(seed_db_url)
     try:
         case_repo = PostgresCaseRepository(engine)
-        assert case_repo.get("canvas_vn_01").seed_entity == "hub"
+        saved, total = case_repo.list_cases()
+        assert total == 2
+        assert {case.case_id for case in saved} == {case["case_id"] for case in seed_out["cases"]}
         assert case_repo.get(seed_out["cases"][0]["case_id"]).seed_entity == "500"
     finally:
         engine.dispose()
