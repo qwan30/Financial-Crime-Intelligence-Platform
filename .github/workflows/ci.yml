@@ -10,6 +10,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONPATH: src
+
 jobs:
   quality-gate:
     name: Code Quality (Format, Lint, Types)
@@ -26,10 +29,10 @@ jobs:
 
       - name: Run code quality checks
         run: |
-          uv lock --check
-          uv run --locked ruff format --check src apps research tests migrations
-          uv run --locked ruff check src apps research tests migrations
-          uv run --locked mypy src apps research migrations
+          uv sync --locked --no-build --no-install-project
+          uv run --no-sync --no-build ruff format --check src apps research tests migrations
+          uv run --no-sync --no-build ruff check src apps research tests migrations
+          uv run --no-sync --no-build mypy src apps research migrations
 
   test-suite:
     name: Test Suite (Unit & Integration)
@@ -51,13 +54,14 @@ jobs:
           revision=$(jq -er .source_commit "$manifest")
           sample=data/raw/amlsim/sample/20K_fanin200.tgz
           mkdir -p "$(dirname "$sample")"
-          curl -fsSL --retry 3 --max-time 60 -o "$sample" \
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 60 -o "$sample" \
             "https://raw.githubusercontent.com/IBM/AMLSim/$revision/sample/20K_fanin200.tgz"
           echo "$(jq -er .sha256 "$manifest")  $sample" | sha256sum --check -
 
       - name: Run Pytest with JUnit XML Receipt
         run: |
-          uv run --locked pytest -q --tb=short --junitxml=pytest-report.xml
+          uv sync --locked --no-build --no-install-project
+          uv run --no-sync --no-build pytest -q --tb=short --junitxml=pytest-report.xml
           uv run --no-sync python -c "from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; assert verify_junit_xml_receipt(Path('pytest-report.xml'))"
 
       - name: Upload JUnit XML Receipt
@@ -99,7 +103,8 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql+psycopg://fincrime:fincrime_ci@127.0.0.1:5432/fincrime
         run: |
-          uv run --locked pytest tests/api/test_canvas_api.py tests/cases/test_postgres_canvas.py -q --tb=short --junitxml=pytest-postgres-report.xml
+          uv sync --locked --no-build --no-install-project
+          uv run --no-sync --no-build pytest tests/api/test_canvas_api.py tests/cases/test_postgres_canvas.py -q --tb=short --junitxml=pytest-postgres-report.xml
           uv run --no-sync python -c "import xml.etree.ElementTree as ET; from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; p = Path('pytest-postgres-report.xml'); assert verify_junit_xml_receipt(p); root = ET.fromstring(p.read_text(encoding='utf-8')); skipped = sum(int(s.attrib.get('skipped', '0')) for s in ([root] if root.tag == 'testsuite' else root.findall('testsuite'))); assert skipped == 0, f'Expected 0 skipped postgres tests, got {skipped}'"
 
   build-gate:
