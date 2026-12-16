@@ -165,12 +165,20 @@ def test_calculate_psi_input_validation() -> None:
         calculate_psi(fitted, np.array([1.0, np.inf, 3.0], dtype=np.float64))
 
 
+def test_psi_quantiles_interpolate_across_float64_extremes() -> None:
+    limit = float(np.finfo(np.float64).max)
+    fitted = fit_psi_bins(np.array([-limit, limit]), bins=4)
+    assert fitted.edges[1:-1] == pytest.approx((-limit / 2, 0.0, limit / 2))
+    assert fitted.base_counts == (0.5, 0.0, 0.0, 0.5)
+
+
 def test_extreme_mixed_extrema_baseline_fitting_and_calculation() -> None:
     # Skewed mixed extrema: [-finfo.max] + [finfo.max] * 9 with bins=10
     max_val = np.finfo(np.float64).max
     baseline = np.array([-max_val] + [max_val] * 9, dtype=np.float64)
     fitted = fit_psi_bins(baseline, bins=10)
 
+    assert fitted.edges[1] == pytest.approx(0.8 * max_val)
     assert len(fitted.edges) == 11
     assert fitted.edges[0] == -np.inf
     assert fitted.edges[-1] == np.inf
@@ -180,6 +188,7 @@ def test_extreme_mixed_extrema_baseline_fitting_and_calculation() -> None:
     # Mirrored skewed distribution
     mirrored = np.array([-max_val] * 9 + [max_val], dtype=np.float64)
     fitted_mirrored = fit_psi_bins(mirrored, bins=10)
+    assert fitted_mirrored.edges[-2] == pytest.approx(-0.8 * max_val)
     assert all(np.isfinite(x) for x in fitted_mirrored.edges[1:-1])
     assert all(
         left < right for left, right in zip(fitted_mirrored.edges[:-1], fitted_mirrored.edges[1:])
@@ -211,6 +220,7 @@ def test_split_extrema_and_subnormal_distributions() -> None:
     max_val = np.finfo(np.float64).max
     split_extrema = np.array([-max_val] * 5 + [max_val] * 5, dtype=np.float64)
     fitted_split = fit_psi_bins(split_extrema, bins=4)
+    assert fitted_split.edges[2] == 0.0
     assert len(fitted_split.edges) == 5
     assert all(left < right for left, right in zip(fitted_split.edges[:-1], fitted_split.edges[1:]))
 
