@@ -16,7 +16,7 @@ class TraceMetrics(BaseModel):
 
 
 def trace_metrics(returned: Sequence[str], labels: dict[str, TraceLabel]) -> TraceMetrics:
-    """Evaluate trace ranker predictions with separate tri-state metrics."""
+    """Evaluate returned trace edges with separate tri-state metrics."""
     for item in returned:
         if item not in labels:
             raise ValueError(f"Returned edge ID '{item}' not found in labels dictionary")

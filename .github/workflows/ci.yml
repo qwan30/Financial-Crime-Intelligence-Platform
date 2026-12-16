@@ -10,6 +10,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONPATH: src
+
 jobs:
   quality-gate:
     name: Code Quality (Format, Lint, Types)
@@ -26,14 +29,10 @@ jobs:
 
       - name: Run code quality checks
         run: |
-          if [ -f "pyproject.toml" ]; then
-            uv run ruff format --check src apps research tests migrations
-            uv run ruff check src apps research tests migrations
-            uv run mypy src apps research migrations
-          else
-            echo "No pyproject.toml yet - running git diff checks per AGENTS.md"
-            git diff --check
-          fi
+          uv sync --locked --no-build --no-install-project
+          uv run --no-sync --no-build ruff format --check src apps research tests migrations
+          uv run --no-sync --no-build ruff check src apps research tests migrations
+          uv run --no-sync --no-build mypy src apps research migrations
 
   test-suite:
     name: Test Suite (Unit & Integration)
@@ -49,14 +48,21 @@ jobs:
           version: "latest"
           enable-cache: true
 
+      - name: Fetch and verify the pinned AMLSim sample
+        run: |
+          manifest=data/manifests/amlsim-20k-fanin200.json
+          revision=$(jq -er .source_commit "$manifest")
+          sample=data/raw/amlsim/sample/20K_fanin200.tgz
+          mkdir -p "$(dirname "$sample")"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 60 -o "$sample" \
+            "https://raw.githubusercontent.com/IBM/AMLSim/$revision/sample/20K_fanin200.tgz"
+          echo "$(jq -er .sha256 "$manifest")  $sample" | sha256sum --check -
+
       - name: Run Pytest with JUnit XML Receipt
         run: |
-          if [ -f "pyproject.toml" ] && [ -d "tests" ]; then
-            uv run --all-groups pytest -q --tb=short --junitxml=pytest-report.xml
-            uv run --no-sync python -c "from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; assert verify_junit_xml_receipt(Path('pytest-report.xml')), 'JUnit XML receipt verification failed'"
-          else
-            echo "Tests directory or pyproject.toml not present yet, skipping pytest."
-          fi
+          uv sync --locked --no-build --no-install-project
+          uv run --no-sync --no-build pytest -q --tb=short --junitxml=pytest-report.xml
+          uv run --no-sync python -c "from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; assert verify_junit_xml_receipt(Path('pytest-report.xml'))"
 
       - name: Upload JUnit XML Receipt
         if: always() && hashFiles('pytest-report.xml') != ''
@@ -97,7 +103,8 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql+psycopg://fincrime:fincrime_ci@127.0.0.1:5432/fincrime
         run: |
-          uv run --all-groups pytest tests/cases/test_postgres_canvas.py -q --tb=short --junitxml=pytest-postgres-report.xml
+          uv sync --locked --no-build --no-install-project
+          uv run --no-sync --no-build pytest tests/api/test_canvas_api.py tests/cases/test_postgres_canvas.py -q --tb=short --junitxml=pytest-postgres-report.xml
           uv run --no-sync python -c "import xml.etree.ElementTree as ET; from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; p = Path('pytest-postgres-report.xml'); assert verify_junit_xml_receipt(p); root = ET.fromstring(p.read_text(encoding='utf-8')); skipped = sum(int(s.attrib.get('skipped', '0')) for s in ([root] if root.tag == 'testsuite' else root.findall('testsuite'))); assert skipped == 0, f'Expected 0 skipped postgres tests, got {skipped}'"
 
   build-gate:
@@ -115,23 +122,9 @@ jobs:
           enable-cache: true
 
       - name: Build Python packages
-        run: |
-          if [ -f "pyproject.toml" ]; then
-            uv build
-          fi
+        run: uv build
 
-      - name: Setup Node.js (if frontend exists)
-        if: hashFiles('apps/investigator-web/package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-          cache-dependency-path: apps/investigator-web/package-lock.json
-
-      - name: Build Web App (if present)
-        if: hashFiles('apps/investigator-web/package.json') != ''
-        run: |
-          cd apps/investigator-web
-          npm ci
-          npm test -- --run
-          npm run build
+      - name: Validate backend Compose profile
+        env:
+          POSTGRES_PASSWORD: ci-config-only
+        run: docker compose -f infra/docker-compose.yml --profile app config --quiet

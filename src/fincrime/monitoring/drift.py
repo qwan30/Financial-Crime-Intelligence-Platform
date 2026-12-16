@@ -66,6 +66,25 @@ class PSIDriftResult(BaseModel):
         return self
 
 
+def _interior_quantiles(baseline: NDArray[np.float64], bins: int) -> list[float]:
+    positions = np.linspace(0.0, 1.0, bins + 1)[1:-1] * (len(baseline) - 1)
+    lower = positions.astype(np.intp)
+    upper = np.ceil(positions).astype(np.intp)
+    values = np.partition(baseline, np.concatenate((lower, upper)))
+    edges = []
+    for pos, lo, hi in zip(positions, lower, upper, strict=True):
+        left, right = float(values[lo]), float(values[hi])
+        weight = float(pos - lo)
+        width = right - left
+        if not math.isfinite(width):
+            edges.append((1.0 - weight) * left + weight * right)
+        elif weight < 0.5:
+            edges.append(left + weight * width)
+        else:
+            edges.append(right - (1.0 - weight) * width)
+    return edges
+
+
 def fit_psi_bins(baseline: NDArray[np.float64], bins: int = 10) -> FittedPSIBins:
     """Fit baseline distribution into quantile bins with robust clamp-and-sweep monotonicity."""
     if len(baseline) == 0:
@@ -80,18 +99,7 @@ def fit_psi_bins(baseline: NDArray[np.float64], bins: int = 10) -> FittedPSIBins
     min_finite = -float(np.finfo(np.float64).max)
     max_finite = float(np.finfo(np.float64).max)
 
-    quantiles = np.linspace(0, 1, bins + 1)
-    raw_quantiles = np.quantile(baseline, quantiles)
-
-    # Clamp all raw interior quantile values to finite float range
-    interior: list[float] = []
-    for x in raw_quantiles[1:-1]:
-        val = float(x)
-        if not math.isfinite(val) or val <= min_finite:
-            val = min_finite
-        elif val >= max_finite:
-            val = max_finite
-        interior.append(val)
+    interior = _interior_quantiles(baseline, bins)
 
     # Forward pass: ensure strictly increasing
     for i in range(1, len(interior)):

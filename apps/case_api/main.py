@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request, Response, status
@@ -465,7 +466,7 @@ def create_app(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         return error_response(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            HTTPStatus.UNPROCESSABLE_ENTITY,
             "VALIDATION_ERROR",
             str(exc),
         )
@@ -599,7 +600,7 @@ def create_app(
         )
         if req.snapshot_hash != expected_hash:
             return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                HTTPStatus.UNPROCESSABLE_ENTITY,
                 "VALIDATION_ERROR",
                 f"Snapshot hash mismatch: expected {expected_hash}, got {req.snapshot_hash}",
             )
@@ -620,9 +621,7 @@ def create_app(
         except EvidenceNotFound as exc:
             return error_response(status.HTTP_404_NOT_FOUND, "EVIDENCE_NOT_FOUND", str(exc))
         except (ValueError, ValidationError) as exc:
-            return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", str(exc)
-            )
+            return error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", str(exc))
 
     @cases_router.get("/cases/{case_id}/feedback", response_model=FeedbackListEnvelope)
     def get_feedback_history(
@@ -686,9 +685,7 @@ def create_app(
         except FeedbackConflict as exc:
             return error_response(status.HTTP_409_CONFLICT, "FEEDBACK_CONFLICT", str(exc))
         except (ValueError, ValidationError) as exc:
-            return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", str(exc)
-            )
+            return error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", str(exc))
 
     @cases_router.get("/cases/{case_id}/sar", response_model=SarReportEnvelope)
     def get_sar_report(
@@ -797,7 +794,7 @@ def create_app(
             return error_response(status.HTTP_409_CONFLICT, "SNAPSHOT_CONFLICT", str(exc))
         except ReferentialIntegrityError as exc:
             return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc)
+                HTTPStatus.UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc)
             )
 
         cs = pinned_case.case
@@ -843,12 +840,10 @@ def create_app(
         except SnapshotConflict as exc:
             return error_response(status.HTTP_409_CONFLICT, "SNAPSHOT_CONFLICT", str(exc))
         except InvalidExpansion as exc:
-            return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_EXPANSION", str(exc)
-            )
+            return error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "INVALID_EXPANSION", str(exc))
         except ReferentialIntegrityError as exc:
             return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc)
+                HTTPStatus.UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc)
             )
 
         return SuccessEnvelope[TraceGraphResponse](data=to_trace_graph_response(trace_res))
@@ -1021,7 +1016,7 @@ def create_app(
             )
         except ReferentialIntegrityError as exc:
             return error_response(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc)
+                HTTPStatus.UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc)
             )
 
     application.include_router(cases_router)

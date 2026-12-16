@@ -13,7 +13,6 @@ dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn>=0.34,<1",
   "pyyaml>=6.0,<7",
-  "mlflow-skinny>=3.0",
   "prometheus-client>=0.21,<1",
   "sqlalchemy>=2.0",
   "alembic>=1.13",
@@ -26,11 +25,13 @@ dependencies = [
 fincrime = "fincrime.cli:main"
 
 [dependency-groups]
-dev = ["hatchling==1.27.0", "pytest>=8.3,<9", "ruff>=0.11,<1", "mypy>=1.15,<2"]
-graph = ["torch>=2.7,<=2.12.0", "torch-geometric>=2.6,<3", "pyg-lib"]
-
-[tool.uv]
-find-links = ["https://data.pyg.org/whl/torch-2.12.0+cpu.html"]
+dev = [
+    "hatchling==1.27.0",
+    "pytest>=8.3,<9",
+    "ruff>=0.11,<1",
+    "mypy>=1.15,<2",
+    "httpx2>=2.0,<3",
+]
 
 [build-system]
 requires = ["hatchling==1.27.0"]
@@ -43,6 +44,8 @@ packages = ["src/fincrime"]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 addopts = "-q"
+filterwarnings = ["error"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -51,13 +54,3 @@ target-version = "py312"
 python_version = "3.12"
 strict = true
 packages = ["fincrime", "apps", "research"]
-
-[[tool.mypy.overrides]]
-module = ["torch.*", "torch_geometric.*"]
-ignore_missing_imports = true
-follow_imports = "skip"
-
-[[tool.mypy.overrides]]
-module = "fincrime.training.graphsage"
-disallow_subclassing_any = false
-warn_unused_ignores = false

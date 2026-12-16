@@ -714,7 +714,7 @@ def decision_records(profiles: dict[str, dict[str, object]]) -> list[dict[str, o
         (
             "P2",
             "Data Scientist",
-            "Train GraphSAGE/HGT/TGN/learned trace ranker",
+            "Đánh giá nhu cầu mô hình nâng cao ngoài phạm vi hiện tại",
             "NOT_JUSTIFIED",
             "Chưa có tabular residual evidence hoặc independent trace truth.",
             "Independent data protocol, tabular error clusters; edge truth riêng",
