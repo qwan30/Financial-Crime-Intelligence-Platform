@@ -4,6 +4,9 @@ Date: 2026-12-30
 
 ## Delivered
 
+The requirement-by-requirement release matrix is tracked at
+`reports/release-readiness-matrix-2026-12-30.md`.
+
 - Production Case API startup now fails closed without required, identity-bound auth, organization, analyst allowlist, and database configuration.
 - Tenant databases are immutably bound to one organization and analyst allowlist. Legacy data without an ownership record is rejected in production. Cross-organization rebinding is rejected.
 - Split audits now detect pairwise entity, edge, generator-seed, and case-ID overlap.
