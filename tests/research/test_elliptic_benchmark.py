@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from research.elliptic_benchmark import (
+    _graph_degree,
     benchmark_elliptic,
     realtime_feature_mask,
     temporal_split,
@@ -61,6 +62,16 @@ def test_future_feature_mode_is_explicitly_flagged() -> None:
     assert result["future_feature_warning"] is True
     assert result["feature_policy"] == "all_features_upper_bound"
     assert "upper_bound" in result["claim_scope"] or result["claim_scope"]
+
+
+def test_graph_degree_excludes_edges_from_the_future() -> None:
+    degrees = _graph_degree(
+        np.array([10, 20, 30], dtype=np.int64),
+        np.array([1, 2, 3], dtype=np.int64),
+        np.array([10, 20, 20], dtype=np.int64),
+        np.array([20, 30, 30], dtype=np.int64),
+    )
+    assert degrees.tolist() == [0.0, 1.0, 2.0]
 
 
 def test_invalid_labels_fail_before_model_fit() -> None:

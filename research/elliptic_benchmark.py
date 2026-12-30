@@ -116,6 +116,7 @@ def _validate_inputs(
 
 def _graph_degree(
     node_ids: NDArray[np.int64],
+    node_times: IntArray,
     edge_source: NDArray[np.int64] | None,
     edge_target: NDArray[np.int64] | None,
 ) -> FloatArray:
@@ -124,10 +125,15 @@ def _graph_degree(
         return degrees
     lookup = {int(node_id): index for index, node_id in enumerate(node_ids.tolist())}
     for source, target in zip(edge_source.tolist(), edge_target.tolist(), strict=True):
-        if int(source) in lookup:
-            degrees[lookup[int(source)]] += 1.0
-        if int(target) in lookup:
-            degrees[lookup[int(target)]] += 1.0
+        source_index = lookup.get(int(source))
+        target_index = lookup.get(int(target))
+        if source_index is None or target_index is None:
+            continue
+        edge_visible_at = max(int(node_times[source_index]), int(node_times[target_index]))
+        if edge_visible_at <= int(node_times[source_index]):
+            degrees[source_index] += 1.0
+        if edge_visible_at <= int(node_times[target_index]):
+            degrees[target_index] += 1.0
     return degrees
 
 
@@ -167,7 +173,7 @@ def benchmark_elliptic(
     x_model = x[:, mask]
     if node_ids is None:
         node_ids = np.arange(x.shape[0], dtype=np.int64)
-    degree = _graph_degree(node_ids, edge_source, edge_target)
+    degree = _graph_degree(node_ids, t, edge_source, edge_target)
     hybrid_x = np.column_stack((x_model, np.log1p(degree)))
     test_y = y[split.test]
     train_x = hybrid_x[split.train]
@@ -219,7 +225,9 @@ def benchmark_elliptic(
         ),
         "feature_policy": "all_features_upper_bound" if include_future_features else "realtime_safe_subset",
         "future_feature_warning": bool(include_future_features),
-        "graph_feature_policy": "full_graph_degree_proxy" if edge_source is not None else "none",
+        "graph_feature_policy": (
+            "temporal_snapshot_degree_proxy" if edge_source is not None else "none"
+        ),
         "split": {
             "train_size": int(split.train.size),
             "calibration_size": int(split.calibration.size),

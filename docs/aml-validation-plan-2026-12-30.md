@@ -37,6 +37,7 @@ exclude those columns or explicitly label the result as an upper bound.
 
 1. Data adapter and manifest validation.
 2. Temporal benchmark with rule, Logistic Regression and calibrated LightGBM.
+   Graph-degree features must use a time-bounded edge snapshot for every row.
 3. Evaluation receipt with ranking, recall, false-negative cost, calibration,
    latency and stability metrics.
 4. Observability for feature drift, label delay, queue stability and action

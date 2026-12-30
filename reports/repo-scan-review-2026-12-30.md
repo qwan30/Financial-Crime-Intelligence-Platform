@@ -289,6 +289,9 @@ original scan commit.
   for test.
 - Five deterministic seeds were run for the selected benchmark. Results remain
   `EXPLORATORY_ONLY` and `auto_disposition=false`.
+- Graph degree uses a temporal snapshot cutoff. The recomputed run used 36,624
+  labeled-cohort edges and excludes an edge from a row until both endpoints are
+  present at that row's time step.
 
 ### Remaining blockers
 

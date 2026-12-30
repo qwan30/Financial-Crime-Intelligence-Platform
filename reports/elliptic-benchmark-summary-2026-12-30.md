@@ -6,7 +6,7 @@ The raw archive was downloaded from Kaggle dataset version 1 and stored under
 `data/raw/elliptic/`, which is ignored by Git. Archive SHA256 is
 `70ed052c52002392720615a03261039b62d1ad594f6081ad021cb174a8ad5717`.
 
-The adapter loaded 46,564 labeled transactions and 234,355 edges. Unknown
+The adapter loaded 46,564 labeled transactions and 234,355 total edges. Unknown
 labels were excluded from supervised metrics. The temporal split uses time
 steps 1–30 for training, 31–37 for calibration and 38–49 for test.
 
@@ -19,11 +19,14 @@ configuration was deterministic on this fixed cohort.
 | Method | Precision@100 | Recall@100 | PR-AUC | Brier | ECE | False-negative cost |
 |---|---:|---:|---:|---:|---:|---:|
 | Rules proxy | 0.0100 | 0.0012 | 0.0479 | 0.0712 | 0.1028 | 8369 |
-| Calibrated LightGBM | 0.9800 | 0.1184 | 0.5567 | 0.0367 | 0.0173 | 7302 |
-| Calibrated Logistic Regression | 0.5000 | 0.0604 | 0.1197 | 0.0890 | 0.1319 | 7830 |
+| Calibrated LightGBM | 0.9900 | 0.1196 | 0.5537 | 0.0368 | 0.0214 | 7291 |
+| Calibrated Logistic Regression | 0.5700 | 0.0688 | 0.1267 | 0.0812 | 0.1212 | 7753 |
 
-LightGBM had mean p95 inference latency of approximately 56 ms in this local
-single-process run. This is a benchmark observation, not a production SLO.
+The benchmark uses 36,624 edges whose endpoints are both in the labeled cohort.
+Each degree contribution is restricted to the temporal snapshot where both
+endpoint transactions have appeared. LightGBM had mean p95 inference latency of
+approximately 121 ms across five local single-process runs. This is a benchmark
+observation, not a production SLO.
 
 ## Interpretation
 
