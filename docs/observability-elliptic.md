@@ -25,4 +25,6 @@ can be stored with an evaluation artifact or emitted by a scheduled job.
 | All gates pass | `CONTINUE` | Keep the current shadow evaluation running |
 
 These actions are recommendations. They do not auto-dispose cases and do not
-replace investigator approval.
+replace investigator approval. Follow
+`docs/rollback-and-retention-runbook.md` before changing an active artifact or
+restoring a production database.

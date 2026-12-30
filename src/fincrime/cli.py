@@ -48,6 +48,10 @@ def main() -> int:
     drill.add_argument("--backup", type=Path, required=True)
     drill.add_argument("--restore", type=Path, required=True)
 
+    gate = subparsers.add_parser("validation-gate")
+    gate.add_argument("--overlap-receipt", type=Path, required=True)
+    gate.add_argument("--eligibility-receipt", type=Path, required=True)
+
     from fincrime.tracing.snapshots import validate_contained_path
 
     import_p = subparsers.add_parser("trace-import-amlsim")
@@ -143,6 +147,15 @@ def main() -> int:
         assert_reconciled(backup_receipt)
         print(backup_receipt.model_dump_json(indent=2))
         return 0
+    if args.command == "validation-gate":
+        from fincrime.validation_gates import assess_independent_validation_gate
+
+        gate_receipt = assess_independent_validation_gate(
+            args.overlap_receipt,
+            args.eligibility_receipt,
+        )
+        print(gate_receipt.model_dump_json(indent=2))
+        return 0 if gate_receipt.status == "PASS" else 1
     if args.command == "trace-import-amlsim":
         from fincrime.tracing.cli import handle_trace_import_amlsim
 

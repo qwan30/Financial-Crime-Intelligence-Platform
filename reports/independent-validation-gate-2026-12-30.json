@@ -1,0 +1,29 @@
+{
+  "gate": "independent_generator_and_typology",
+  "status": "BLOCKED_DATA",
+  "auto_disposition": false,
+  "independent_holdout": false,
+  "typology_holdout": false,
+  "measured": {
+    "archive_count": 3,
+    "shared_raw_ids_per_pair": 20000,
+    "identical_transaction_tuples": [
+      5791,
+      4827,
+      6054
+    ],
+    "unseen_generator_verdict": "NOT_EVALUABLE",
+    "typology_holdout_verdict": "MISSING"
+  },
+  "source_receipts": [
+    "research/reports/dataset-audit-001/cross-source-overlap.json",
+    "research/reports/dataset-audit-001/amlsim-20k-fanin200/eligibility.json"
+  ],
+  "reasons": [
+    "source archives share raw entity identifiers",
+    "source archives share transaction tuples",
+    "unseen-generator generalisation is NOT_EVALUABLE",
+    "independent typology holdout with labels is missing",
+    "eligibility receipt is not approved for release"
+  ]
+}

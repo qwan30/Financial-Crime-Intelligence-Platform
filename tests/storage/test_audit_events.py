@@ -84,3 +84,31 @@ def test_audit_events_cannot_be_updated_or_deleted() -> None:
         )
         with pytest.raises(Exception, match="immutable"):
             conn.execute(update(audit_events).values(outcome="failure"))
+
+
+def test_audit_chain_makes_same_timestamp_events_monotonic() -> None:
+    engine = create_storage_engine("sqlite:///:memory:")
+    ensure_storage_schema(engine)
+    ensure_organization(engine, organization_id="org-a", analysts=frozenset({"analyst-1"}))
+    timestamp = datetime(2026, 12, 30, tzinfo=UTC)
+    with engine.begin() as conn:
+        for index in range(3):
+            record_audit_event(
+                conn,
+                organization_id="org-a",
+                event_type="access",
+                actor_id=None,
+                route=f"/cases/{index}",
+                method="GET",
+                resource_type="case",
+                resource_id=str(index),
+                outcome="success",
+                created_at=timestamp,
+            )
+        rows = conn.execute(
+            select(audit_events)
+            .where(audit_events.c.organization_id == "org-a")
+            .order_by(audit_events.c.created_at)
+        ).all()
+    assert [row.previous_hash for row in rows] == [None, rows[0].event_hash, rows[1].event_hash]
+    assert rows[0].created_at < rows[1].created_at < rows[2].created_at

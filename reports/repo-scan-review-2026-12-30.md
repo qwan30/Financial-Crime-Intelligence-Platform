@@ -23,7 +23,7 @@ Kết quả hiện tại nên được mô tả là **exploratory synthetic retr
 |---|---|
 | `uv run --locked pytest -q --tb=short` | Pass. Một số test PostgreSQL được skip khi local không có `TEST_DATABASE_URL` |
 | `uv run --locked ruff check src apps research tests migrations` | `All checks passed!` |
-| `uv run --locked mypy src apps research migrations` | `Success: no issues found in 81 source files` |
+| `uv run --locked mypy src apps research migrations` | `Success: no issues found in 89 source files` |
 | `npm audit --omit=dev --audit-level=high` | `found 0 vulnerabilities` |
 | `npm run build` trong `apps/case_ui` | Pass |
 | Git tracked secrets | Không phát hiện `.env` hoặc secret file được track |
@@ -282,6 +282,12 @@ original scan commit.
   adjudication routes. Writes fail closed when the audit append cannot commit.
 - The backup/restore CLI drill records SHA-256 and byte reconciliation and
   refuses to overwrite an existing destination.
+- The validation-gate CLI now fails closed on the existing AMLSim receipts. The
+  measured result is `BLOCKED_DATA` because all three archives share 20,000 raw
+  identifiers and thousands of transaction tuples, unseen-generator evidence is
+  `NOT_EVALUABLE`, and no independent typology label manifest exists.
+- The rollback and retention runbook defines the operator evidence required for
+  artifact activation, immutable audit export and isolated PostgreSQL restore.
 
 ### Current measured Elliptic cohort
 
@@ -307,7 +313,9 @@ original scan commit.
 - Elliptic is anonymized crypto transaction data, not regulated bank AML data.
 - Kaggle metadata documents future-derived feature risks and opaque feature
   semantics. No real-time or bank-production claim is allowed.
-- Bandit B314 was resolved by using `defusedxml`; the current full scan is clean.
+- Bandit B314 was resolved by using `defusedxml`; the CI medium/high threshold
+  is clean. Seven low-severity findings remain when Bandit is run without the
+  CI severity threshold.
 - Backup/restore and immutable audit event evidence are implemented locally.
   Off-host retention, production-native dump evidence and restore rehearsal
   still require operator approval.

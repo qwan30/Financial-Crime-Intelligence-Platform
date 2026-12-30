@@ -7,7 +7,9 @@ Event classes are `access`, `export`, `auth`, `config` and `adjudication`.
 Every row includes the organization, actor when identity is available, route,
 method, resource, outcome, timestamp and a canonical SHA-256 hash. The
 `previous_hash` field links each organization's events into an append-only
-chain.
+chain. When callers provide the same or an older timestamp, the append
+operation advances the stored timestamp by one microsecond so the chain has a
+stable monotonic order under the organization lock.
 
 The SQLite schema installs update and delete triggers. PostgreSQL deployments
 use the migration trigger `reject_audit_events_mutation`. Application writes

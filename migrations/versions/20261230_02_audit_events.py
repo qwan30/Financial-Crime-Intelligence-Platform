@@ -75,6 +75,10 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'audit_events are immutable';
             END;
             $$;
+            """
+        )
+        op.execute(
+            """
             CREATE TRIGGER audit_events_no_update
             BEFORE UPDATE OR DELETE ON audit_events
             FOR EACH ROW EXECUTE FUNCTION reject_audit_events_mutation();

@@ -17,15 +17,26 @@ Date: 2026-12-30
   adjudication routes with a hash chain and fail-closed append behavior.
 - The backup/restore drill verifies SHA-256 and byte reconciliation and refuses
   to overwrite existing destinations.
+- The independent-validation promotion guard consumes the existing AMLSim
+  overlap and eligibility receipts. It returns `BLOCKED_DATA` when archives
+  share raw identifiers or transaction tuples, when unseen-generator evidence
+  is `NOT_EVALUABLE`, or when an independently labelled typology holdout is
+  absent. Its receipt is stored at
+  `reports/independent-validation-gate-2026-12-30.json`.
+- A rollback and retention runbook now defines artifact approval, audit evidence,
+  isolated restore and off-host retention steps. Production execution evidence
+  remains external to the repository.
 
 ## Measured verification
 
 - `uv run --locked pytest -q --tb=short` passed to 100% with no failures.
 - `uv run --locked ruff check src apps research tests migrations` passed.
-- `uv run --locked mypy src apps research migrations` passed with 88 files checked.
+- `uv run --locked mypy src apps research migrations` passed with 89 source files checked.
 - `uv lock --check` passed.
 - `docker compose -f infra/docker-compose.yml --profile app config --quiet` passed with required environment variables set.
 - Targeted auth, split, detection, training, research, alert-bridge, and compose tests passed.
+- `fincrime validation-gate` returned `BLOCKED_DATA` on the measured AMLSim
+  receipts and emitted the tracked gate summary artifact.
 
 ## Remaining release blockers
 
@@ -41,7 +52,9 @@ Date: 2026-12-30
 
 ## Update after Elliptic remediation
 
-- Bandit is clean after replacing stdlib XML parsing with `defusedxml`.
+- Bandit has no medium or high findings at the CI `-ll` threshold after
+  replacing stdlib XML parsing with `defusedxml`. Low-severity advisory findings
+  remain outside that gate.
 - Elliptic v1 was downloaded and hashed in the dataset manifest. Unknown labels
   are excluded from supervised metrics.
 - The benchmark uses explicit temporal train/calibration/test boundaries and

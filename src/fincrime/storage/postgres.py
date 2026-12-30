@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from itertools import batched
 from pathlib import Path
@@ -289,12 +289,15 @@ def record_audit_event(
         owner_stmt = owner_stmt.with_for_update()
     if conn.execute(owner_stmt).scalar_one_or_none() != organization_id:
         raise ValueError("organization_id is not provisioned for this audit store")
-    previous_hash = conn.execute(
-        select(audit_events.c.event_hash)
+    previous_row = conn.execute(
+        select(audit_events.c.event_hash, audit_events.c.created_at)
         .where(audit_events.c.organization_id == organization_id)
         .order_by(audit_events.c.created_at.desc(), audit_events.c.event_id.desc())
         .limit(1)
-    ).scalar_one_or_none()
+    ).one_or_none()
+    previous_hash = previous_row.event_hash if previous_row is not None else None
+    if previous_row is not None and timestamp <= previous_row.created_at:
+        timestamp = previous_row.created_at + timedelta(microseconds=1)
     event_payload = {
         "actor_id": actor_id,
         "method": method.upper(),

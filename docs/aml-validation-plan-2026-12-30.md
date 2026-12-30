@@ -46,6 +46,11 @@ exclude those columns or explicitly label the result as an upper bound.
    recommendations.
 5. Documentation, release gates and independent verification.
 
+The repository now has a `fincrime validation-gate` command that reads the
+dataset-audit overlap and eligibility receipts. It returns a non-zero exit code
+and `BLOCKED_DATA` until an independent generator receipt and an independently
+labelled typology holdout are present.
+
 ## Promotion gate
 
 Promotion remains blocked until temporal and unseen-entity validation pass,
