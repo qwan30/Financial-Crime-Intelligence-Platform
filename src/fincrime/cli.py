@@ -43,6 +43,11 @@ def main() -> int:
     pilot.add_argument("--temporary-bytes", type=int, required=True)
     pilot.add_argument("--headroom-bytes", type=int, required=True)
 
+    drill = subparsers.add_parser("backup-restore-drill")
+    drill.add_argument("--source", type=Path, required=True)
+    drill.add_argument("--backup", type=Path, required=True)
+    drill.add_argument("--restore", type=Path, required=True)
+
     from fincrime.tracing.snapshots import validate_contained_path
 
     import_p = subparsers.add_parser("trace-import-amlsim")
@@ -130,6 +135,13 @@ def main() -> int:
             safety_headroom_bytes=args.headroom_bytes,
         )
         print(evidence.model_dump_json(indent=2))
+        return 0
+    if args.command == "backup-restore-drill":
+        from fincrime.data.backup import assert_reconciled, run_backup_restore_drill
+
+        backup_receipt = run_backup_restore_drill(args.source, args.backup, args.restore)
+        assert_reconciled(backup_receipt)
+        print(backup_receipt.model_dump_json(indent=2))
         return 0
     if args.command == "trace-import-amlsim":
         from fincrime.tracing.cli import handle_trace_import_amlsim

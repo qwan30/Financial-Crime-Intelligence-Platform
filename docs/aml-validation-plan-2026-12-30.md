@@ -40,6 +40,8 @@ exclude those columns or explicitly label the result as an upper bound.
    Graph-degree features must use a time-bounded edge snapshot for every row.
 3. Evaluation receipt with ranking, recall, false-negative cost, calibration,
    latency and stability metrics.
+   The benchmark now includes a group-disjoint holdout using graph components
+   as an explicitly labelled entity proxy.
 4. Observability for feature drift, label delay, queue stability and action
    recommendations.
 5. Documentation, release gates and independent verification.
@@ -48,5 +50,5 @@ exclude those columns or explicitly label the result as an upper bound.
 
 Promotion remains blocked until temporal and unseen-entity validation pass,
 the known future-feature leakage is excluded from real-time claims, security
-scan findings are resolved, and backup, audit, rollback and drift drills have
-fresh evidence.
+scan findings are resolved, backup, audit, rollback and drift drills have fresh
+evidence, and a shadow pilot is approved for real or anonymized bank data.

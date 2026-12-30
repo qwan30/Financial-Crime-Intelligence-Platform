@@ -42,3 +42,22 @@ Source artifacts:
 - `research/reports/elliptic-bitcoin-v1/elliptic-receipt.json`
 - `research/reports/elliptic-bitcoin-v1/benchmark-realtime.json`
 - `research/reports/elliptic-bitcoin-v1/benchmark-realtime-multiseed.json`
+- `research/reports/elliptic-bitcoin-v1/entity-holdout.json`
+
+## Group-disjoint holdout
+
+The public Elliptic release does not provide regulated-account entity labels.
+The independent holdout therefore uses connected components over the labeled
+transaction-edge subgraph as an explicitly documented entity proxy. It produced
+13,409 components with no component overlap across train, calibration and test.
+The split sizes were 28,016, 8,078 and 10,470 rows.
+
+| Method | Precision@100 | Recall@100 | PR-AUC | Brier | ECE | False-negative cost |
+|---|---:|---:|---:|---:|---:|---:|
+| Rules proxy | 0.0500 | 0.0051 | 0.0916 | 0.0880 | 0.0373 | 9905 |
+| Calibrated LightGBM | 1.0000 | 0.1014 | 0.8297 | 0.0317 | 0.0091 | 8860 |
+| Calibrated Logistic Regression | 0.7000 | 0.0710 | 0.4452 | 0.0623 | 0.0246 | 9190 |
+
+This is an exploratory graph-component holdout. It does not establish
+unseen-account validity because the dataset does not expose regulated account
+identifiers or independently curated entity labels.

@@ -309,6 +309,7 @@ def require_case_auth(
     else:
         cfg = AuthConfig.from_sources()
     principal = cfg.authenticate(authorization)
+    request.state.audit_actor = principal.analyst_id
     tenant_analysts: frozenset[str] = getattr(
         request.app.state, "tenant_analysts", frozenset()
     )
@@ -425,6 +426,7 @@ def create_app(
                 create_storage_engine,
                 ensure_organization,
                 ensure_storage_schema,
+                record_audit_event,
             )
 
             try:
@@ -436,6 +438,19 @@ def create_app(
                         organization_id=tenant_organization,
                         analysts=tenant_analysts,
                     )
+                    with engine.begin() as conn:
+                        record_audit_event(
+                            conn,
+                            organization_id=tenant_organization,
+                            event_type="config",
+                            actor_id=None,
+                            route="startup",
+                            method="SYSTEM",
+                            resource_type="organization",
+                            resource_id=tenant_organization,
+                            outcome="success",
+                            payload={"action": "storage_initialized"},
+                        )
                 if not pilot_users and contains_investigation(engine):
                     raise RuntimeError("Protected pilot storage requires CASE_API_PILOT_USERS")
             except Exception as exc:
@@ -546,6 +561,37 @@ def create_app(
                 method=method_label,
                 route=route_label,
             ).observe(elapsed)
+            engine = getattr(request.app.state, "engine", None)
+            organization_id = getattr(request.app.state, "tenant_organization", "")
+            if engine is not None and organization_id:
+                route = _resolve_route_template(request)
+                if status_code in {401, 403}:
+                    event_type = "auth"
+                    outcome = "denied"
+                elif route.endswith(("/feedback", "/investigation")):
+                    event_type = "adjudication"
+                    outcome = "success" if status_code < 400 else "failure"
+                elif route.endswith("/sar"):
+                    event_type = "export"
+                    outcome = "success" if status_code < 400 else "failure"
+                else:
+                    event_type = "access"
+                    outcome = "success" if status_code < 400 else "failure"
+                from fincrime.storage.postgres import record_audit_event
+
+                with engine.begin() as conn:
+                    record_audit_event(
+                        conn,
+                        organization_id=organization_id,
+                        event_type=event_type,
+                        actor_id=getattr(request.state, "audit_actor", None),
+                        route=route,
+                        method=request.method,
+                        resource_type="case" if request.path_params.get("case_id") else None,
+                        resource_id=request.path_params.get("case_id"),
+                        outcome=outcome,
+                        payload={"status_code": status_code},
+                    )
 
     @application.exception_handler(CaseApiAuthError)
     async def auth_exception_handler(request: Request, exc: CaseApiAuthError) -> JSONResponse:

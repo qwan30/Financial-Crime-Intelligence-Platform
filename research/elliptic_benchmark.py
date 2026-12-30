@@ -7,6 +7,7 @@ evidence.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
@@ -92,6 +93,49 @@ def temporal_split(
         if np.unique(y[indices]).tolist() != [0, 1]:
             raise ValueError(f"{name} cohort must contain both labelled classes")
     return TemporalSplit(train=train, calibration=calibration, test=test)
+
+
+def entity_holdout_split(
+    group_ids: Sequence[str],
+    labels: IntArray,
+    *,
+    train_fraction: float = 0.60,
+    calibration_fraction: float = 0.20,
+    seed: int = 20261230,
+) -> TemporalSplit:
+    """Split disjoint entity groups into train, calibration and test cohorts.
+
+    Group IDs must represent an entity or a leakage-safe proxy such as a graph
+    connected component. Rows from one group never cross a cohort boundary.
+    """
+    groups = np.asarray(group_ids, dtype=str)
+    y = np.asarray(labels, dtype=np.int64)
+    if groups.ndim != 1 or y.ndim != 1 or groups.size != y.size:
+        raise ValueError("group_ids and labels must be one-dimensional and equal length")
+    if not 0.0 < train_fraction < 1.0 or not 0.0 < calibration_fraction < 1.0:
+        raise ValueError("split fractions must be between zero and one")
+    if train_fraction + calibration_fraction >= 1.0:
+        raise ValueError("train and calibration fractions must leave a test cohort")
+    unique_groups = np.unique(groups)
+    if unique_groups.size < 3:
+        raise ValueError("at least three entity groups are required")
+    rng = np.random.default_rng(seed)
+    shuffled = unique_groups[rng.permutation(unique_groups.size)]
+    train_end = max(1, int(np.floor(unique_groups.size * train_fraction)))
+    calibration_end = max(train_end + 1, int(np.floor(unique_groups.size * (train_fraction + calibration_fraction))))
+    calibration_end = min(calibration_end, unique_groups.size - 1)
+    cohorts = (
+        shuffled[:train_end],
+        shuffled[train_end:calibration_end],
+        shuffled[calibration_end:],
+    )
+    indices = tuple(np.flatnonzero(np.isin(groups, cohort)).astype(np.int64) for cohort in cohorts)
+    if any(not cohort.size for cohort in indices):
+        raise ValueError("entity holdout produced an empty cohort")
+    for name, cohort in zip(("train", "calibration", "test"), indices, strict=True):
+        if np.unique(y[cohort]).tolist() != [0, 1]:
+            raise ValueError(f"{name} cohort must contain both labelled classes")
+    return TemporalSplit(train=indices[0], calibration=indices[1], test=indices[2])
 
 
 def _validate_inputs(
@@ -236,6 +280,59 @@ def benchmark_elliptic(
             "calibration_max_time": int(t[split.calibration].max()),
             "test_min_time": int(t[split.test].min()),
             "explicit_boundaries": train_last_step is not None,
+        },
+        "methods": methods,
+    }
+
+
+def benchmark_entity_holdout(
+    features: FloatArray,
+    labels: IntArray,
+    group_ids: Sequence[str],
+    *,
+    alert_budget: int = 100,
+    seed: int = 20261230,
+) -> dict[str, Any]:
+    """Evaluate calibrated baselines on a group-disjoint exploratory holdout."""
+    x, y, _ = _validate_inputs(features, labels, np.arange(len(labels), dtype=np.int64))
+    split = entity_holdout_split(group_ids, y, seed=seed)
+    model_x = x[:, realtime_feature_mask(x.shape[1])]
+    test_y = y[split.test]
+    methods: dict[str, dict[str, Any]] = {}
+    rule_train = np.mean(np.abs(model_x[split.train, : min(8, model_x.shape[1])]), axis=1)
+    rule_test = np.mean(np.abs(model_x[split.test, : min(8, model_x.shape[1])]), axis=1)
+    rule_scores = np.clip(
+        (rule_test - rule_train.min()) / max(1e-12, rule_train.max() - rule_train.min()), 0.0, 1.0
+    )
+    methods["rules"] = evaluate_scores(test_y, rule_scores, alert_budget=alert_budget)
+    for name, fit_fn in (("lightgbm", fit_lightgbm), ("logistic", fit_logistic)):
+        model = fit_fn(model_x[split.train], y[split.train], seed=seed)
+        calibrator = fit_score_calibrator(
+            predict_scores(model, model_x[split.calibration]), y[split.calibration]
+        )
+        scores = np.asarray(calibrator.transform(predict_scores(model, model_x[split.test])), dtype=np.float64)
+        result = evaluate_scores(test_y, scores, alert_budget=alert_budget)
+        result["calibrated"] = True
+        methods[name] = result
+    groups = np.asarray(group_ids, dtype=str)
+    return {
+        "dataset": "elliptic-bitcoin-v1",
+        "evaluation_status": "EXPLORATORY_ONLY",
+        "auto_disposition": False,
+        "claim_scope": "group-disjoint crypto transaction holdout; not bank AML production evidence",
+        "split_mode": "entity_disjoint_holdout_proxy",
+        "group_overlap": {
+            "train_calibration": bool(np.intersect1d(groups[split.train], groups[split.calibration]).size),
+            "train_test": bool(np.intersect1d(groups[split.train], groups[split.test]).size),
+            "calibration_test": bool(np.intersect1d(groups[split.calibration], groups[split.test]).size),
+        },
+        "split": {
+            "train_size": int(split.train.size),
+            "calibration_size": int(split.calibration.size),
+            "test_size": int(split.test.size),
+            "train_groups": int(np.unique(groups[split.train]).size),
+            "calibration_groups": int(np.unique(groups[split.calibration]).size),
+            "test_groups": int(np.unique(groups[split.test]).size),
         },
         "methods": methods,
     }

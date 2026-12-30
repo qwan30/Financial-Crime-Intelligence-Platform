@@ -244,12 +244,12 @@ Project chỉ nên xem xét promotion khi tất cả điều kiện sau đạt:
 
 ## Định vị project sau đợt review
 
-> Đây là applied research prototype kiểm tra liệu transaction graph có giúp xếp hạng alert tốt hơn transaction-only baseline hay không. Kết quả hiện tại chỉ có ý nghĩa trên synthetic retrospective data. Project chưa đủ bằng chứng để kết luận model học được hành vi rửa tiền thật hoặc tốt hơn hệ thống AML production. Bước tiếp theo là independent validation, rule-based comparison, temporal evaluation, calibration và shadow-mode pilot trên dữ liệu đã được phê duyệt.
+> Đây là applied research prototype kiểm tra liệu transaction graph có giúp xếp hạng alert tốt hơn transaction-only baseline hay không. Elliptic cung cấp một cohort crypto anonymized độc lập, nhưng không chứng minh external validity trên AML ngân hàng. Project chưa đủ bằng chứng để kết luận model học được hành vi rửa tiền thật hoặc tốt hơn hệ thống AML production. Bước tiếp theo là shadow-mode pilot trên dữ liệu ngân hàng đã được phê duyệt và external label audit.
 
 ## Ghi chú phạm vi
 
-- Đợt này chỉ tạo báo cáo Markdown, không sửa code.
-- Không thêm dữ liệu thật vì repo chưa chỉ định nguồn có license hoặc legal approval.
+- Đợt này đã thêm adapter, benchmark, observability, audit event và backup drill.
+- Không thêm dữ liệu ngân hàng thật vì repo chưa có nguồn với license hoặc legal approval.
 - Các phát hiện được phân loại theo tác động validity, security và operational readiness. Không phải tất cả đều là vulnerability khai thác trực tiếp.
 
 ## Update after remediation and Elliptic validation
@@ -278,6 +278,10 @@ original scan commit.
 - Offline observability now covers data quality, PSI drift, label delay, ranking
   stability and conservative action recommendations. Prometheus gauges and
   action counters are available for snapshots.
+- Tenant-bound immutable audit events cover access, export, auth, config and
+  adjudication routes. Writes fail closed when the audit append cannot commit.
+- The backup/restore CLI drill records SHA-256 and byte reconciliation and
+  refuses to overwrite an existing destination.
 
 ### Current measured Elliptic cohort
 
@@ -292,6 +296,11 @@ original scan commit.
 - Graph degree uses a temporal snapshot cutoff. The recomputed run used 36,624
   labeled-cohort edges and excludes an edge from a row until both endpoints are
   present at that row's time step.
+- A group-disjoint holdout was measured with connected components over the
+  labeled transaction-edge subgraph as an entity proxy. It has 13,409 groups
+  and zero group overlap across train, calibration and test. This is not an
+  unseen regulated-account validation because Elliptic does not publish those
+  entity labels.
 
 ### Remaining blockers
 
@@ -299,5 +308,7 @@ original scan commit.
 - Kaggle metadata documents future-derived feature risks and opaque feature
   semantics. No real-time or bank-production claim is allowed.
 - Bandit B314 was resolved by using `defusedxml`; the current full scan is clean.
-- Backup/restore drill, immutable audit event coverage, shadow pilot and external
-  bank-data validation remain open release gates.
+- Backup/restore and immutable audit event evidence are implemented locally.
+  Off-host retention, production-native dump evidence and restore rehearsal
+  still require operator approval.
+- Shadow pilot and external bank-data validation remain open release gates.

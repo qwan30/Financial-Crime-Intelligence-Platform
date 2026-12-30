@@ -1,0 +1,219 @@
+{
+  "auto_disposition": false,
+  "claim_scope": "group-disjoint crypto transaction holdout; not bank AML production evidence",
+  "component_count": 13409,
+  "dataset": "elliptic-bitcoin-v1",
+  "evaluation_status": "EXPLORATORY_ONLY",
+  "group_overlap": {
+    "calibration_test": false,
+    "train_calibration": false,
+    "train_test": false
+  },
+  "group_semantics": "connected component over labeled-cohort transaction edges",
+  "methods": {
+    "lightgbm": {
+      "brier": 0.0316812894389958,
+      "calibrated": true,
+      "ece": 0.009069294246453731,
+      "false_negative_cost": 8860.0,
+      "false_negatives": 886,
+      "false_positives": 0,
+      "latency_ms": 7.145300005504396,
+      "pr_auc": 0.8296551880329318,
+      "precision_at_k": 1.0,
+      "recall_at_k": 0.10141987829614604,
+      "reliability": [
+        {
+          "count": 8855,
+          "fraction_positive": 0.014906832298136646,
+          "lower": 0.0,
+          "mean_score": 0.009718103402303608,
+          "upper": 0.1
+        },
+        {
+          "count": 536,
+          "fraction_positive": 0.15858208955223882,
+          "lower": 0.1,
+          "mean_score": 0.1213277594671272,
+          "upper": 0.2
+        },
+        {
+          "count": 118,
+          "fraction_positive": 0.2457627118644068,
+          "lower": 0.2,
+          "mean_score": 0.23392878979077417,
+          "upper": 0.30000000000000004
+        },
+        {
+          "count": 204,
+          "fraction_positive": 0.3627450980392157,
+          "lower": 0.30000000000000004,
+          "mean_score": 0.38000126650312177,
+          "upper": 0.4
+        },
+        {
+          "count": 22,
+          "fraction_positive": 0.4090909090909091,
+          "lower": 0.4,
+          "mean_score": 0.45681148603271654,
+          "upper": 0.5
+        },
+        {
+          "count": 22,
+          "fraction_positive": 0.5,
+          "lower": 0.5,
+          "mean_score": 0.5083509070156654,
+          "upper": 0.6000000000000001
+        },
+        {
+          "count": 113,
+          "fraction_positive": 0.6991150442477876,
+          "lower": 0.7000000000000001,
+          "mean_score": 0.78909375597925,
+          "upper": 0.8
+        },
+        {
+          "count": 101,
+          "fraction_positive": 0.7524752475247525,
+          "lower": 0.8,
+          "mean_score": 0.8565959489811944,
+          "upper": 0.9
+        },
+        {
+          "count": 499,
+          "fraction_positive": 0.9839679358717435,
+          "lower": 0.9,
+          "mean_score": 0.9883907342104277,
+          "upper": 1.0
+        }
+      ]
+    },
+    "logistic": {
+      "brier": 0.06228728460102516,
+      "calibrated": true,
+      "ece": 0.024608766085056633,
+      "false_negative_cost": 9190.0,
+      "false_negatives": 916,
+      "false_positives": 30,
+      "latency_ms": 6.988900000578724,
+      "pr_auc": 0.4452249350400441,
+      "precision_at_k": 0.7,
+      "recall_at_k": 0.07099391480730223,
+      "reliability": [
+        {
+          "count": 9431,
+          "fraction_positive": 0.04368571731523698,
+          "lower": 0.0,
+          "mean_score": 0.032900916350014096,
+          "upper": 0.1
+        },
+        {
+          "count": 17,
+          "fraction_positive": 0.17647058823529413,
+          "lower": 0.1,
+          "mean_score": 0.1,
+          "upper": 0.2
+        },
+        {
+          "count": 2,
+          "fraction_positive": 0.5,
+          "lower": 0.30000000000000004,
+          "mean_score": 0.3696033582606689,
+          "upper": 0.4
+        },
+        {
+          "count": 24,
+          "fraction_positive": 0.16666666666666666,
+          "lower": 0.4,
+          "mean_score": 0.44873739281981156,
+          "upper": 0.5
+        },
+        {
+          "count": 27,
+          "fraction_positive": 0.48148148148148145,
+          "lower": 0.5,
+          "mean_score": 0.5773473405027633,
+          "upper": 0.6000000000000001
+        },
+        {
+          "count": 724,
+          "fraction_positive": 0.5193370165745856,
+          "lower": 0.6000000000000001,
+          "mean_score": 0.6841028358407928,
+          "upper": 0.7000000000000001
+        },
+        {
+          "count": 245,
+          "fraction_positive": 0.7224489795918367,
+          "lower": 0.8,
+          "mean_score": 0.8274816365471966,
+          "upper": 0.9
+        }
+      ]
+    },
+    "rules": {
+      "brier": 0.08803564639790024,
+      "ece": 0.037311807630843886,
+      "false_negative_cost": 9905.0,
+      "false_negatives": 981,
+      "false_positives": 95,
+      "latency_ms": 30.3113999980269,
+      "pr_auc": 0.09155924865496042,
+      "precision_at_k": 0.05,
+      "recall_at_k": 0.005070993914807302,
+      "reliability": [
+        {
+          "count": 6012,
+          "fraction_positive": 0.08932135728542914,
+          "lower": 0.0,
+          "mean_score": 0.06164924963021712,
+          "upper": 0.1
+        },
+        {
+          "count": 4329,
+          "fraction_positive": 0.10164010164010163,
+          "lower": 0.1,
+          "mean_score": 0.14709137377180978,
+          "upper": 0.2
+        },
+        {
+          "count": 97,
+          "fraction_positive": 0.07216494845360824,
+          "lower": 0.2,
+          "mean_score": 0.24317230143450702,
+          "upper": 0.30000000000000004
+        },
+        {
+          "count": 17,
+          "fraction_positive": 0.058823529411764705,
+          "lower": 0.30000000000000004,
+          "mean_score": 0.3440244406387025,
+          "upper": 0.4
+        },
+        {
+          "count": 11,
+          "fraction_positive": 0.09090909090909091,
+          "lower": 0.4,
+          "mean_score": 0.4472146107650452,
+          "upper": 0.5
+        },
+        {
+          "count": 4,
+          "fraction_positive": 0.0,
+          "lower": 0.5,
+          "mean_score": 0.54396704130391,
+          "upper": 0.6000000000000001
+        }
+      ]
+    }
+  },
+  "split": {
+    "calibration_groups": 2682,
+    "calibration_size": 8078,
+    "test_groups": 2682,
+    "test_size": 10470,
+    "train_groups": 8045,
+    "train_size": 28016
+  },
+  "split_mode": "entity_disjoint_holdout_proxy"
+}

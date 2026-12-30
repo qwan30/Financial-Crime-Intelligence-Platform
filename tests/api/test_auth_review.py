@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from apps.case_api.main import create_app
 from fincrime.cases.models import CaseSnapshot
+from fincrime.storage.postgres import audit_events
 
 
 def _headers(who: str) -> dict[str, str]:
@@ -159,6 +161,9 @@ def test_production_accepts_required_identity_bound_token(
         assert client.get(
             "/cases", headers={"Authorization": "Bearer local-token"}
         ).status_code == 200
+        with client.app.state.engine.connect() as conn:
+            rows = conn.execute(select(audit_events)).all()
+        assert {row.event_type for row in rows} >= {"config", "auth", "access"}
 
 
 def test_production_rejects_identity_outside_allowlist(

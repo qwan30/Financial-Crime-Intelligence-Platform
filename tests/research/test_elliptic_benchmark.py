@@ -6,6 +6,8 @@ import pytest
 from research.elliptic_benchmark import (
     _graph_degree,
     benchmark_elliptic,
+    benchmark_entity_holdout,
+    entity_holdout_split,
     realtime_feature_mask,
     temporal_split,
 )
@@ -80,3 +82,21 @@ def test_invalid_labels_fail_before_model_fit() -> None:
     labels[0] = 0.5
     with pytest.raises(ValueError, match="labels"):
         benchmark_elliptic(features, labels, time_steps)
+
+
+def test_entity_holdout_keeps_groups_disjoint() -> None:
+    _, labels, _ = _fixture()
+    groups = np.repeat([f"entity-{i}" for i in range(12)], 5)
+    split = entity_holdout_split(groups, labels, seed=11)
+    assert set(groups[split.train]).isdisjoint(groups[split.calibration])
+    assert set(groups[split.train]).isdisjoint(groups[split.test])
+    assert set(groups[split.calibration]).isdisjoint(groups[split.test])
+
+
+def test_entity_holdout_benchmark_is_exploratory() -> None:
+    features, labels, _ = _fixture()
+    groups = np.repeat([f"entity-{i}" for i in range(12)], 5)
+    result = benchmark_entity_holdout(features, labels, groups, alert_budget=5, seed=11)
+    assert result["evaluation_status"] == "EXPLORATORY_ONLY"
+    assert result["split_mode"] == "entity_disjoint_holdout_proxy"
+    assert not any(result["group_overlap"].values())

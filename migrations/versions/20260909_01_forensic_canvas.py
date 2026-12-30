@@ -21,7 +21,7 @@ def upgrade() -> None:
     op.create_table(
         "evidence_items",
         sa.Column("evidence_id", sa.Text(), nullable=False),
-        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
         sa.Column("canonical_bytes", sa.LargeBinary(), nullable=False),
         sa.PrimaryKeyConstraint("evidence_id"),
     )
@@ -29,7 +29,7 @@ def upgrade() -> None:
     op.create_table(
         "graph_nodes",
         sa.Column("node_id", sa.Text(), nullable=False),
-        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
         sa.Column("canonical_bytes", sa.LargeBinary(), nullable=False),
         sa.PrimaryKeyConstraint("node_id"),
     )
@@ -39,7 +39,7 @@ def upgrade() -> None:
         sa.Column("edge_id", sa.Text(), nullable=False),
         sa.Column("source", sa.Text(), nullable=False),
         sa.Column("target", sa.Text(), nullable=False),
-        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
         sa.Column("canonical_bytes", sa.LargeBinary(), nullable=False),
         sa.ForeignKeyConstraint(["source"], ["graph_nodes.node_id"]),
         sa.ForeignKeyConstraint(["target"], ["graph_nodes.node_id"]),
@@ -51,7 +51,7 @@ def upgrade() -> None:
     op.create_table(
         "cases",
         sa.Column("case_id", sa.Text(), nullable=False),
-        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
         sa.Column("canonical_bytes", sa.LargeBinary(), nullable=False),
         sa.PrimaryKeyConstraint("case_id"),
     )
@@ -60,7 +60,7 @@ def upgrade() -> None:
         "case_snapshots",
         sa.Column("case_id", sa.Text(), nullable=False),
         sa.Column("snapshot_hash", sa.String(length=64), nullable=False),
-        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
         sa.Column("canonical_bytes", sa.LargeBinary(), nullable=False),
         sa.ForeignKeyConstraint(["case_id"], ["cases.case_id"]),
         sa.PrimaryKeyConstraint("case_id", "snapshot_hash"),
@@ -90,7 +90,7 @@ def upgrade() -> None:
         "case_feedback",
         sa.Column("event_id", sa.Text(), nullable=False),
         sa.Column("case_id", sa.Text(), nullable=False),
-        sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("payload", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
         sa.Column("canonical_bytes", sa.LargeBinary(), nullable=False),
         sa.ForeignKeyConstraint(["case_id"], ["cases.case_id"]),
         sa.PrimaryKeyConstraint("event_id"),

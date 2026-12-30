@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from hashlib import sha256
 from itertools import batched
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel
 from sqlalchemy import (
@@ -123,6 +125,20 @@ def ensure_storage_schema(engine: Engine) -> None:
         metadata.create_all(engine)
         with engine.connect() as conn:
             conn.execute(text("PRAGMA foreign_keys=ON"))
+            conn.exec_driver_sql(
+                """
+                CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+                BEFORE UPDATE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events are immutable'); END;
+                """
+            )
+            conn.exec_driver_sql(
+                """
+                CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+                BEFORE DELETE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events are immutable'); END;
+                """
+            )
         return
     with engine.connect() as conn:
         conn.execute(text("SELECT 1 FROM cases LIMIT 1"))
@@ -212,6 +228,111 @@ case_feedback = Table(
     Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
 )
+
+audit_events = Table(
+    "audit_events",
+    metadata,
+    Column("event_id", Text, primary_key=True),
+    Column("organization_id", Text, nullable=False),
+    Column("event_type", Text, nullable=False),
+    Column("actor_id", Text, nullable=True),
+    Column("route", Text, nullable=False),
+    Column("method", String(16), nullable=False),
+    Column("resource_type", Text, nullable=True),
+    Column("resource_id", Text, nullable=True),
+    Column("outcome", String(16), nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("previous_hash", String(64), nullable=True),
+    Column("event_hash", String(64), nullable=False, unique=True),
+    Column("created_at", TZDateTime(), nullable=False),
+    CheckConstraint(
+        "event_type IN ('access', 'export', 'auth', 'config', 'adjudication')",
+        name="audit_events_event_type_check",
+    ),
+    CheckConstraint(
+        "outcome IN ('success', 'failure', 'denied')",
+        name="audit_events_outcome_check",
+    ),
+    Index("audit_events_org_created_idx", "organization_id", "created_at"),
+)
+
+
+def record_audit_event(
+    conn: Connection,
+    *,
+    organization_id: str,
+    event_type: str,
+    actor_id: str | None,
+    route: str,
+    method: str,
+    resource_type: str | None,
+    resource_id: str | None,
+    outcome: str,
+    payload: dict[str, Any] | None = None,
+    created_at: datetime | None = None,
+) -> str:
+    """Append a tenant-bound, hash-chained audit event."""
+    if not organization_id.strip():
+        raise ValueError("organization_id is required for audit events")
+    if event_type not in {"access", "export", "auth", "config", "adjudication"}:
+        raise ValueError("unsupported audit event type")
+    if outcome not in {"success", "failure", "denied"}:
+        raise ValueError("unsupported audit outcome")
+    timestamp = created_at or datetime.now(UTC)
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise ValueError("created_at must be timezone-aware")
+    event_id = f"audit-{uuid4().hex}"
+    owner_stmt = select(case_api_organization.c.organization_id).where(
+        case_api_organization.c.organization_id == organization_id
+    )
+    if conn.dialect.name != "sqlite":
+        owner_stmt = owner_stmt.with_for_update()
+    if conn.execute(owner_stmt).scalar_one_or_none() != organization_id:
+        raise ValueError("organization_id is not provisioned for this audit store")
+    previous_hash = conn.execute(
+        select(audit_events.c.event_hash)
+        .where(audit_events.c.organization_id == organization_id)
+        .order_by(audit_events.c.created_at.desc(), audit_events.c.event_id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    event_payload = {
+        "actor_id": actor_id,
+        "method": method.upper(),
+        "outcome": outcome,
+        "payload": payload or {},
+        "resource_id": resource_id,
+        "resource_type": resource_type,
+        "route": route,
+    }
+    canonical = canonical_json_bytes(
+        {
+            "event_id": event_id,
+            "event_type": event_type,
+            "organization_id": organization_id,
+            "previous_hash": previous_hash,
+            "created_at": timestamp,
+            **event_payload,
+        }
+    )
+    event_hash = sha256(canonical).hexdigest()
+    conn.execute(
+        insert(audit_events).values(
+            event_id=event_id,
+            organization_id=organization_id,
+            event_type=event_type,
+            actor_id=actor_id,
+            route=route,
+            method=method.upper(),
+            resource_type=resource_type,
+            resource_id=resource_id,
+            outcome=outcome,
+            payload=payload or {},
+            previous_hash=previous_hash,
+            event_hash=event_hash,
+            created_at=timestamp,
+        )
+    )
+    return event_id
 
 
 def ensure_organization(
