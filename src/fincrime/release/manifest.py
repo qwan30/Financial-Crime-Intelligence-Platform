@@ -3,11 +3,11 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal
 
+from defusedxml import ElementTree as ET
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from fincrime.monitoring.drift import PSIDriftResult, is_drift_detected
@@ -77,15 +77,6 @@ def verify_junit_xml_receipt(xml_path: Path, *, allow_skips: bool = True) -> boo
 
     try:
         parser = ET.XMLParser()
-        expat = getattr(parser, "parser", None)
-        if expat is not None:
-
-            def _forbid_dtd(*_args: object) -> None:
-                raise ET.ParseError("DTD and entity declarations are forbidden")
-
-            expat.StartDoctypeDeclHandler = _forbid_dtd
-            expat.EntityDeclHandler = _forbid_dtd
-            expat.UnparsedEntityDeclHandler = _forbid_dtd
         parser.feed(raw_text)
         root = parser.close()
     except ET.ParseError:

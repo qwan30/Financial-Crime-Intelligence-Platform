@@ -25,6 +25,10 @@ class OverlapReport(BaseModel):
     entity_overlap: tuple[str, ...]
     edge_overlap: tuple[str, ...]
     generator_seed_overlap: tuple[int, ...]
+    pairwise_entity_overlap: tuple[str, ...] = ()
+    pairwise_edge_overlap: tuple[str, ...] = ()
+    pairwise_generator_seed_overlap: tuple[str, ...] = ()
+    case_id_overlap: tuple[str, ...] = ()
 
 
 def audit_split_overlap(
@@ -54,6 +58,15 @@ def audit_split_overlap(
     train_records = [records[cid] for cid in train_ids]
     non_train_records = [records[cid] for cid in non_train_ids]
 
+    tracks = {
+        "train": [records[cid] for cid in train_ids],
+        "validation": [records[cid] for cid in manifest.validation_case_ids],
+        "calibration": [records[cid] for cid in manifest.calibration_case_ids],
+        "temporal_test": [records[cid] for cid in manifest.temporal_test_case_ids],
+        "heldout_typology": [records[cid] for cid in manifest.heldout_typology_case_ids],
+        "unseen_generator": [records[cid] for cid in manifest.unseen_generator_case_ids],
+    }
+
     train_entities = (
         set().union(*(item.entity_ids for item in train_records)) if train_records else set()
     )
@@ -73,10 +86,43 @@ def audit_split_overlap(
     train_seeds = {item.generator_seed for item in train_records}
     non_train_seeds = {item.generator_seed for item in non_train_records}
 
+    pairwise_entity_overlap: list[str] = []
+    pairwise_edge_overlap: list[str] = []
+    pairwise_generator_seed_overlap: list[str] = []
+    case_id_overlap: list[str] = []
+    track_items = tuple(tracks.items())
+    for index, (left_name, left_records) in enumerate(track_items):
+        left_entities = set().union(*(item.entity_ids for item in left_records)) if left_records else set()
+        left_edges = set().union(*(item.edge_ids for item in left_records)) if left_records else set()
+        left_seeds = {item.generator_seed for item in left_records}
+        for right_name, right_records in track_items[index + 1 :]:
+            shared_case_ids = {item.case_id for item in left_records} & {
+                item.case_id for item in right_records
+            }
+            case_id_overlap.extend(
+                f"{left_name}|{right_name}|{value}" for value in sorted(shared_case_ids)
+            )
+            right_entities = set().union(*(item.entity_ids for item in right_records)) if right_records else set()
+            right_edges = set().union(*(item.edge_ids for item in right_records)) if right_records else set()
+            right_seeds = {item.generator_seed for item in right_records}
+            pairwise_entity_overlap.extend(
+                f"{left_name}|{right_name}|{value}" for value in sorted(left_entities & right_entities)
+            )
+            pairwise_edge_overlap.extend(
+                f"{left_name}|{right_name}|{value}" for value in sorted(left_edges & right_edges)
+            )
+            pairwise_generator_seed_overlap.extend(
+                f"{left_name}|{right_name}|{value}" for value in sorted(left_seeds & right_seeds)
+            )
+
     return OverlapReport(
         entity_overlap=tuple(sorted(train_entities & non_train_entities)),
         edge_overlap=tuple(sorted(train_edges & non_train_edges)),
         generator_seed_overlap=tuple(sorted(train_seeds & non_train_seeds)),
+        pairwise_entity_overlap=tuple(pairwise_entity_overlap),
+        pairwise_edge_overlap=tuple(pairwise_edge_overlap),
+        pairwise_generator_seed_overlap=tuple(pairwise_generator_seed_overlap),
+        case_id_overlap=tuple(case_id_overlap),
     )
 
 
@@ -88,6 +134,16 @@ def assert_split_safe(report: OverlapReport) -> None:
         raise ValueError(f"edge overlap: {report.edge_overlap}")
     if report.generator_seed_overlap:
         raise ValueError(f"generator seed overlap: {report.generator_seed_overlap}")
+    if report.pairwise_entity_overlap:
+        raise ValueError(f"pairwise entity overlap: {report.pairwise_entity_overlap}")
+    if report.pairwise_edge_overlap:
+        raise ValueError(f"pairwise edge overlap: {report.pairwise_edge_overlap}")
+    if report.pairwise_generator_seed_overlap:
+        raise ValueError(
+            f"pairwise generator seed overlap: {report.pairwise_generator_seed_overlap}"
+        )
+    if report.case_id_overlap:
+        raise ValueError(f"case ID overlap: {report.case_id_overlap}")
 
 
 class SplitVerdict(StrEnum):

@@ -285,6 +285,45 @@ def test_baseline_training_pipeline_contract(tmp_path: Path) -> None:
     assert f"precision@5 is {delta:+.6f}" in report["promotion_recommendation"]
 
 
+@pytest.mark.parametrize("label", [0.5, 2, -1, True, False])
+def test_baseline_feature_loader_rejects_non_binary_labels(tmp_path: Path, label: object) -> None:
+    from research.train_baseline import load_dataset_features
+
+    row = {
+        "account_id": "acct-1",
+        "is_fraud": label,
+        "in_degree": 1,
+        "out_degree": 1,
+        "incoming_amount": 1.0,
+        "outgoing_amount": 1.0,
+        "pass_through_ratio": 1.0,
+    }
+    features_path = tmp_path / "features.json"
+    features_path.write_text(json.dumps({"data": [row]}))
+
+    with pytest.raises(ValueError, match="expected 0 or 1"):
+        load_dataset_features(features_path)
+
+
+def test_baseline_feature_loader_rejects_duplicate_accounts(tmp_path: Path) -> None:
+    from research.train_baseline import load_dataset_features
+
+    row = {
+        "account_id": "acct-1",
+        "is_fraud": 0,
+        "in_degree": 1,
+        "out_degree": 1,
+        "incoming_amount": 1.0,
+        "outgoing_amount": 1.0,
+        "pass_through_ratio": 1.0,
+    }
+    features_path = tmp_path / "features.json"
+    features_path.write_text(json.dumps({"data": [row, row]}))
+
+    with pytest.raises(ValueError, match="duplicate account_id"):
+        load_dataset_features(features_path)
+
+
 def test_partial_replay_timeout_does_not_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

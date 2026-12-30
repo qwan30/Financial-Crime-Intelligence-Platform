@@ -112,36 +112,54 @@ def _derive_synth_bank(account_id: str) -> str:
     return _SYNTH_BANKS[digest[0] % len(_SYNTH_BANKS)]
 
 
+_REFERENCE_LOG_VOLUME = math.log1p(1_000_000.0)
+_REFERENCE_LOG_DEGREE = math.log1p(100.0)
+
+
+def heuristic_score(
+    volume: float,
+    degree: float,
+    pass_through_ratio: float,
+    *,
+    incoming_amount: float | None = None,
+    outgoing_amount: float | None = None,
+) -> float:
+    """Compute a cohort-independent heuristic ranking score."""
+    if not all(math.isfinite(value) for value in (volume, degree, pass_through_ratio)):
+        raise ValueError("heuristic inputs must be finite")
+    if volume < 0 or degree < 0:
+        raise ValueError("heuristic volume and degree must be non-negative")
+    vol_norm = min(1.0, math.log1p(volume) / _REFERENCE_LOG_VOLUME)
+    deg_norm = min(1.0, math.log1p(max(degree - 1.0, 0.0)) / _REFERENCE_LOG_DEGREE)
+    flow_balance = max(0.0, min(1.0, pass_through_ratio))
+    if (
+        incoming_amount is not None
+        and outgoing_amount is not None
+        and incoming_amount > 0.0
+        and outgoing_amount > 0.0
+    ):
+        sym_balance = min(incoming_amount, outgoing_amount) / max(
+            incoming_amount, outgoing_amount
+        )
+        flow_balance = 0.5 * flow_balance + 0.5 * sym_balance
+    raw_score = 0.40 * vol_norm + 0.40 * deg_norm + 0.20 * flow_balance
+    return round(min(0.99, max(0.05, 0.05 + 0.94 * raw_score)), 4)
+
+
 def _compute_heuristic_risk_scores(
     features_by_account: dict[str, AccountFeatures],
 ) -> dict[str, float]:
     if not features_by_account:
         return {}
-    max_log_vol = max(
-        (math.log1p(f.incoming_amount + f.outgoing_amount) for f in features_by_account.values()),
-        default=1.0,
-    )
-    max_log_vol = max(max_log_vol, 1.0)
-    max_log_extra_deg = max(
-        (math.log1p(max(f.in_degree + f.out_degree - 1, 0)) for f in features_by_account.values()),
-        default=1.0,
-    )
-    max_log_extra_deg = max(max_log_extra_deg, 1.0)
-
     scores: dict[str, float] = {}
     for account_id, feat in features_by_account.items():
-        vol_norm = math.log1p(feat.incoming_amount + feat.outgoing_amount) / max_log_vol
-        deg_norm = math.log1p(max(feat.in_degree + feat.out_degree - 1, 0)) / max_log_extra_deg
-        if feat.incoming_amount > 0.0 and feat.outgoing_amount > 0.0:
-            sym_balance = min(feat.incoming_amount, feat.outgoing_amount) / max(
-                feat.incoming_amount, feat.outgoing_amount
-            )
-            flow_balance = 0.5 * feat.pass_through_ratio + 0.5 * sym_balance
-        else:
-            flow_balance = 0.0
-        raw_score = 0.40 * vol_norm + 0.40 * deg_norm + 0.20 * flow_balance
-        bounded = min(0.99, max(0.05, 0.05 + 0.94 * raw_score))
-        scores[account_id] = round(bounded, 4)
+        scores[account_id] = heuristic_score(
+            feat.incoming_amount + feat.outgoing_amount,
+            feat.in_degree + feat.out_degree,
+            feat.pass_through_ratio,
+            incoming_amount=feat.incoming_amount,
+            outgoing_amount=feat.outgoing_amount,
+        )
     return scores
 
 

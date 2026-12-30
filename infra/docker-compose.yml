@@ -1,6 +1,7 @@
 services:
   kafka:
-    image: bitnami/kafka:4.0
+    image: bitnamilegacy/kafka:4.0.0@sha256:f45d5b813412e1ef7ce67b467309a84e4c6dc03d7626a0b6da867db9b69bd107
+    networks: [backplane]
     environment:
       KAFKA_CFG_NODE_ID: "1"
       KAFKA_CFG_PROCESS_ROLES: broker,controller
@@ -19,7 +20,8 @@ services:
       retries: 12
 
   redis:
-    image: redis:8.0-alpine
+    image: redis:8.0-alpine@sha256:5f61955be8ab2ccee9372b84ae4d4da2e2b156f87281e3f218544055e7ee04d4
+    networks: [backplane]
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "127.0.0.1:6379:6379"
@@ -30,7 +32,8 @@ services:
       retries: 12
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    networks: [backplane]
     environment:
       POSTGRES_DB: fincrime
       POSTGRES_USER: fincrime
@@ -50,6 +53,7 @@ services:
     build:
       context: ..
       dockerfile: infra/Dockerfile.api
+    networks: [backplane]
     command:
       [
         "sh",
@@ -58,6 +62,9 @@ services:
       ]
     environment:
       DATABASE_URL: postgresql+psycopg://fincrime:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in environment}@postgres:5432/fincrime
+      CASE_API_ENV: ${CASE_API_ENV:-production}
+      CASE_API_ORGANIZATION: ${CASE_API_ORGANIZATION:-}
+      CASE_API_ANALYSTS: ${CASE_API_ANALYSTS:-}
       CASE_API_AUTH_MODE: ${CASE_API_AUTH_MODE:-}
       CASE_API_TOKEN: ${CASE_API_TOKEN:-}
       CASE_API_TOKENS: ${CASE_API_TOKENS:-}
@@ -84,6 +91,7 @@ services:
     build:
       context: ..
       dockerfile: infra/Dockerfile.frontend
+    networks: [backplane]
     expose:
       - "80"
     healthcheck:
@@ -94,7 +102,8 @@ services:
 
   reverse-proxy:
     profiles: ["proxy"]
-    image: nginx:1.27-alpine
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    networks: [backplane]
     depends_on:
       case-api:
         condition: service_healthy
@@ -112,3 +121,7 @@ services:
 
 volumes:
   postgres17-data:
+
+networks:
+  backplane:
+    internal: true

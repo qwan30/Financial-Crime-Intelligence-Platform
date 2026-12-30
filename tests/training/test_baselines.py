@@ -67,6 +67,14 @@ def test_single_class_fails_validation(single_class_y: NDArray[np.int64]) -> Non
         fit_logistic(x, single_class_y, seed=11)
 
 
+@pytest.mark.parametrize("invalid_label", [0.5, 2.0, -1.0, np.nan, np.inf, True])
+def test_fractional_or_out_of_domain_labels_fail_validation(invalid_label: object) -> None:
+    x = np.array([[0.0], [1.0]], dtype=np.float64)
+    y = np.array([0, invalid_label], dtype=object)
+    with pytest.raises(ValueError, match="binary|finite"):
+        fit_logistic(x, y, seed=11)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     "invalid_labels",
     [

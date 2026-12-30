@@ -22,7 +22,7 @@ def test_compose_structure_and_local_binding() -> None:
             )
 
     kafka_srv = services["kafka"]
-    assert kafka_srv["image"] == "bitnami/kafka:4.0"
+    assert kafka_srv["image"].startswith("bitnamilegacy/kafka:4.0.0@sha256:")
     kafka_env = kafka_srv["environment"]
     assert "INTERNAL://kafka:9092" in kafka_env["KAFKA_CFG_ADVERTISED_LISTENERS"]
     assert "EXTERNAL://127.0.0.1:9092" in kafka_env["KAFKA_CFG_ADVERTISED_LISTENERS"]
@@ -32,10 +32,10 @@ def test_compose_structure_and_local_binding() -> None:
     )
 
     redis_srv = services["redis"]
-    assert redis_srv["image"] == "redis:8.0-alpine"
+    assert redis_srv["image"].startswith("redis:8.0-alpine@sha256:")
 
     postgres_srv = services["postgres"]
-    assert postgres_srv["image"] == "postgres:17-alpine"
+    assert postgres_srv["image"].startswith("postgres:17-alpine@sha256:")
     postgres_env = postgres_srv["environment"]
     assert "${POSTGRES_PASSWORD:?" in str(postgres_env.get("POSTGRES_PASSWORD", ""))
 

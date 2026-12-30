@@ -19,6 +19,7 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "numpy>=2.0,<3",
   "scipy>=1.14,<2",
+  "defusedxml>=0.7,<1",
 ]
 
 [project.scripts]
@@ -31,6 +32,7 @@ dev = [
     "ruff>=0.11,<1",
     "mypy>=1.15,<2",
     "httpx2>=2.0,<3",
+    "types-defusedxml>=0.7,<1",
 ]
 
 [build-system]

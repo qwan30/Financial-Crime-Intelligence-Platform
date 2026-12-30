@@ -22,6 +22,7 @@ from sqlalchemy import (
     Table,
     Text,
     create_engine,
+    func,
     insert,
     select,
     text,
@@ -129,6 +130,16 @@ def ensure_storage_schema(engine: Engine) -> None:
 
 metadata = MetaData()
 
+case_api_organization = Table(
+    "case_api_organization",
+    metadata,
+    Column("singleton_id", String(1), primary_key=True),
+    Column("organization_id", Text, nullable=False, unique=True),
+    Column("analyst_allowlist", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("provisioned_at", TZDateTime(), nullable=False),
+    CheckConstraint("singleton_id = '1'", name="case_api_organization_singleton_check"),
+)
+
 evidence_items = Table(
     "evidence_items",
     metadata,
@@ -201,6 +212,50 @@ case_feedback = Table(
     Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("canonical_bytes", LargeBinary, nullable=False),
 )
+
+
+def ensure_organization(
+    engine: Engine,
+    *,
+    organization_id: str,
+    analysts: frozenset[str],
+) -> frozenset[str]:
+    """Bind a dedicated database to one immutable organization and analyst set."""
+    org = organization_id.strip()
+    normalized = frozenset(value.strip() for value in analysts if value.strip())
+    if not org or not normalized:
+        raise ValueError("organization_id and analysts are required to provision tenant storage")
+    with engine.begin() as conn:
+        row = conn.execute(
+            select(case_api_organization).where(case_api_organization.c.singleton_id == "1")
+        ).first()
+        if row is not None:
+            stored_analysts = frozenset(str(value) for value in row.analyst_allowlist)
+            if row.organization_id != org:
+                raise RuntimeError(
+                    "Database is provisioned for a different organization and cannot be rebound"
+                )
+            if stored_analysts != normalized:
+                raise RuntimeError(
+                    "Database analyst allowlist differs from the provisioned organization record"
+                )
+            return stored_analysts
+
+        legacy_count = conn.execute(select(func.count()).select_from(cases)).scalar_one()
+        if legacy_count:
+            raise RuntimeError(
+                "Database contains unowned legacy data. Provision organization ownership "
+                "explicitly before serving requests"
+            )
+        conn.execute(
+            insert(case_api_organization).values(
+                singleton_id="1",
+                organization_id=org,
+                analyst_allowlist=sorted(normalized),
+                provisioned_at=datetime.now(UTC),
+            )
+        )
+    return normalized
 
 
 def put_evidence(conn: Connection, item: EvidenceItem) -> EvidenceItem:

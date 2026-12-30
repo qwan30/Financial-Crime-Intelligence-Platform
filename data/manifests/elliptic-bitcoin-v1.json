@@ -1,0 +1,30 @@
+{
+  "dataset_id": "elliptic-bitcoin-v1",
+  "source_url": "https://www.kaggle.com/datasets/ellipticco/elliptic-data-set",
+  "download_url": "https://www.kaggle.com/api/v1/datasets/download/ellipticco/elliptic-data-set?datasetVersionNumber=1",
+  "retrieved_at": "2026-12-30",
+  "version": 1,
+  "license": "CC BY-NC-ND 4.0",
+  "owner": "Elliptic",
+  "status": "anonymized_public_crypto_transaction_graph",
+  "sha256_archive": "70ed052c52002392720615a03261039b62d1ad594f6081ad021cb174a8ad5717",
+  "counts": {
+    "transactions": 203769,
+    "edges": 234355,
+    "illicit": 4545,
+    "licit": 42019,
+    "unknown": 157205,
+    "time_steps": 49
+  },
+  "label_semantics": {
+    "class1": "illicit",
+    "class2": "licit",
+    "class3": "unknown"
+  },
+  "known_leakage": [
+    "features f23-f94 use full address histories through 2019",
+    "features f131-f166 include forward neighbors"
+  ],
+  "usage_policy": "Use temporal splits. Treat all-feature results as an upper bound. Exclude future-derived feature groups for real-time claims. Do not redistribute raw data without license review.",
+  "citation": "Weber et al. Anti-Money Laundering in Bitcoin: Experimenting with Graph Convolutional Networks for Financial Forensics, KDD 2019 Workshop."
+}

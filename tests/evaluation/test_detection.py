@@ -70,6 +70,20 @@ def test_invalid_label_diversity_fails_validation(invalid_labels: NDArray[np.int
         detection_metrics(invalid_labels, scores, alert_budget=1)
 
 
+def test_fractional_labels_fail_before_integer_conversion() -> None:
+    y_true = np.array([0.0, 0.5, 1.0])
+    scores = np.array([0.8, 0.4, 0.2])
+    with pytest.raises(ValueError, match="binary labels"):
+        detection_metrics(y_true, scores, alert_budget=1)  # type: ignore[arg-type]
+
+
+def test_fractional_calibration_labels_fail_before_integer_conversion() -> None:
+    calibration_scores = np.array([0.1, 0.5, 0.9])
+    calibration_labels = np.array([0.0, 0.5, 1.0])
+    with pytest.raises(ValueError, match="binary labels"):
+        fit_score_calibrator(calibration_scores, calibration_labels)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("bad_score", [np.nan, np.inf, -np.inf, 1.5, -0.1])
 def test_invalid_scores_fails_validation(bad_score: float) -> None:
     y_true = np.array([1, 0], dtype=np.int64)

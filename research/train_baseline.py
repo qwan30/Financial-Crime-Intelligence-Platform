@@ -17,6 +17,7 @@ from fincrime.data.provenance import sha256_file
 from fincrime.evaluation.detection import detection_metrics, fit_score_calibrator
 from fincrime.training.baselines import fit_lightgbm, fit_logistic, predict_scores
 from fincrime.training.runner import TrainingRunState, TrainingStage, write_run_artifact
+from research.benchmark import benchmark_baselines
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH_SEEDS: tuple[int, ...] = (11, 23, 37, 53, 71)
@@ -41,10 +42,27 @@ def load_dataset_features(features_path: Path) -> tuple[np.ndarray, np.ndarray, 
     y_list: list[int] = []
     account_ids: list[str] = []
 
-    for row in data:
-        account_ids.append(row["account_id"])
-        y_list.append(int(row["is_fraud"]))
-        X_list.append([float(row[c]) for c in FEATURE_COLUMNS])
+    seen_account_ids: set[str] = set()
+    for row_number, row in enumerate(data, start=1):
+        account_id = row.get("account_id")
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise ValueError(f"row {row_number} has a blank account_id")
+        if account_id in seen_account_ids:
+            raise ValueError(f"duplicate account_id in feature artifact: {account_id}")
+        seen_account_ids.add(account_id)
+
+        raw_label = row.get("is_fraud")
+        if isinstance(raw_label, bool) or raw_label not in (0, 1):
+            raise ValueError(
+                f"row {row_number} has invalid is_fraud label {raw_label!r}; expected 0 or 1"
+            )
+        features = [float(row[c]) for c in FEATURE_COLUMNS]
+        if not np.all(np.isfinite(features)):
+            raise ValueError(f"row {row_number} has non-finite feature values")
+
+        account_ids.append(account_id)
+        y_list.append(int(raw_label))
+        X_list.append(features)
 
     X = np.array(X_list, dtype=np.float64)
     y = np.array(y_list, dtype=np.int64)
@@ -191,6 +209,16 @@ def train_and_evaluate_baselines(
     log_mean_p = summary_by_model["logistic"]["mean_precision_at_k"]
     delta_p = lgb_mean_p - log_mean_p
 
+    benchmark = benchmark_baselines(
+        X,
+        y,
+        train_idx,
+        calib_idx,
+        test_idx,
+        alert_budget=alert_budget,
+        seeds=RESEARCH_SEEDS,
+    )
+
     with (output_dir / "logistic_model.pkl").open("wb") as f:
         pickle.dump(best_log_model, f)
     with (output_dir / "logistic_calibrator.pkl").open("wb") as f:
@@ -224,6 +252,7 @@ def train_and_evaluate_baselines(
             "lightgbm_vs_logistic_delta_p_at_k": delta_p,
             "lightgbm_improves_precision": bool(delta_p > 0),
         },
+        "benchmark": benchmark,
         "failed_admission_prerequisites": [
             "approved independent temporal split protocol",
             "label availability semantics (fraudStep=-1 on ~50% positives)",

@@ -127,3 +127,88 @@ def test_repeated_review_without_event_ids_does_not_reopen(monkeypatch: pytest.M
                 )
                 assert response.status_code == 200
         assert len(client.app.state.case_service.list_feedback("c1")) == 2
+
+
+@pytest.mark.parametrize(
+    ("auth_mode", "auth_token"),
+    [(None, None), ("optional", "local-token"), ("required", None)],
+)
+def test_production_requires_non_empty_required_auth(
+    monkeypatch: pytest.MonkeyPatch,
+    auth_mode: str | None,
+    auth_token: str | None,
+) -> None:
+    monkeypatch.setenv("CASE_API_ENV", "production")
+    with pytest.raises(ValueError, match="Production Case API requires"):
+        create_app(auth_mode=auth_mode, auth_token=auth_token)
+
+
+def test_production_accepts_required_identity_bound_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CASE_API_ENV", "production")
+    monkeypatch.setenv("CASE_API_ORGANIZATION", "org-a")
+    monkeypatch.setenv("CASE_API_ANALYSTS", "alice")
+    app = create_app(
+        database_url=f"sqlite:///{tmp_path / 'tenant.db'}",
+        auth_tokens="alice:local-token",
+        auth_mode="required",
+    )
+    with TestClient(app) as client:
+        assert client.get("/cases").status_code == 401
+        assert client.get(
+            "/cases", headers={"Authorization": "Bearer local-token"}
+        ).status_code == 200
+
+
+def test_production_rejects_identity_outside_allowlist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CASE_API_ENV", "production")
+    monkeypatch.setenv("CASE_API_ORGANIZATION", "org-a")
+    monkeypatch.setenv("CASE_API_ANALYSTS", "alice")
+    with pytest.raises(ValueError, match="must be identity-bound and match"):
+        create_app(
+            database_url=f"sqlite:///{tmp_path / 'tenant.db'}",
+            auth_tokens="alice:alice-token,bob:bob-token",
+            auth_mode="required",
+        )
+
+
+def test_tenant_binding_cannot_be_rebound_on_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CASE_API_ENV", "production")
+    monkeypatch.setenv("CASE_API_ORGANIZATION", "org-a")
+    monkeypatch.setenv("CASE_API_ANALYSTS", "alice")
+    db_url = f"sqlite:///{tmp_path / 'tenant.db'}"
+    first = create_app(
+        database_url=db_url, auth_tokens="alice:token", auth_mode="required"
+    )
+    with TestClient(first):
+        pass
+
+    monkeypatch.setenv("CASE_API_ORGANIZATION", "org-b")
+    rebound = create_app(
+        database_url=db_url, auth_tokens="alice:token", auth_mode="required"
+    )
+    with pytest.raises(RuntimeError, match="cannot be rebound"), TestClient(rebound):
+        pass
+
+
+def test_unowned_legacy_database_is_denied_in_production(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db_url = f"sqlite:///{tmp_path / 'legacy.db'}"
+    legacy = create_app(database_url=db_url, auth_mode="optional")
+    with TestClient(legacy) as client:
+        client.app.state.case_service.create(CASE)
+
+    monkeypatch.setenv("CASE_API_ENV", "production")
+    monkeypatch.setenv("CASE_API_ORGANIZATION", "org-a")
+    monkeypatch.setenv("CASE_API_ANALYSTS", "alice")
+    production = create_app(
+        database_url=db_url, auth_tokens="alice:token", auth_mode="required"
+    )
+    with pytest.raises(RuntimeError, match="unowned legacy data"), TestClient(production):
+        pass

@@ -34,10 +34,20 @@ def _validate_fit_inputs(
     if y_raw.ndim != 1:
         raise ValueError(f"y must be a 1D array, got {y_raw.ndim}D array")
 
+    if np.issubdtype(y_raw.dtype, np.bool_) or any(
+        isinstance(value, (bool, np.bool_)) for value in y_raw.tolist()
+    ):
+        raise ValueError("y must contain only binary labels 0 and 1")
     try:
-        y_arr = y_raw.astype(np.int64)
+        y_numeric = y_raw.astype(np.float64)
     except Exception as exc:
-        raise ValueError(f"Failed to convert y to int64 array: {exc}") from exc
+        raise ValueError(f"Failed to convert y to numeric array: {exc}") from exc
+
+    if not np.all(np.isfinite(y_numeric)):
+        raise ValueError("y must contain finite binary labels")
+    if np.any((y_numeric != 0.0) & (y_numeric != 1.0)):
+        raise ValueError("y must contain only binary labels 0 and 1")
+    y_arr = y_numeric.astype(np.int64)
 
     if x_arr.shape[0] != y_arr.shape[0]:
         raise ValueError(

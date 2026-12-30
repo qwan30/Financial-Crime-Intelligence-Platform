@@ -99,6 +99,47 @@ def test_clean_splits_pass_audit() -> None:
     assert_split_safe(report)
 
 
+def test_non_train_tracks_are_checked_pairwise() -> None:
+    records = {
+        "train": CaseRecord("train", "fan_in", 11, frozenset({"a"}), frozenset({"e1"})),
+        "val": CaseRecord("val", "cycle", 12, frozenset({"shared"}), frozenset({"shared-edge"})),
+        "calib": CaseRecord(
+            "calib", "cycle", 13, frozenset({"shared"}), frozenset({"shared-edge"})
+        ),
+    }
+    manifest = SplitManifest(
+        train_case_ids=("train",),
+        validation_case_ids=("val",),
+        calibration_case_ids=("calib",),
+        temporal_test_case_ids=(),
+        heldout_typology_case_ids=(),
+        unseen_generator_case_ids=(),
+    )
+
+    report = audit_split_overlap(records, manifest)
+
+    assert report.pairwise_entity_overlap == ("validation|calibration|shared",)
+    assert report.pairwise_edge_overlap == ("validation|calibration|shared-edge",)
+    with pytest.raises(ValueError, match="pairwise entity overlap"):
+        assert_split_safe(report)
+
+
+def test_duplicate_case_id_across_tracks_fails_even_without_entities() -> None:
+    records = {"same": CaseRecord("same", "fan_in", 11, frozenset(), frozenset())}
+    manifest = SplitManifest(
+        train_case_ids=(),
+        validation_case_ids=("same",),
+        calibration_case_ids=("same",),
+        temporal_test_case_ids=(),
+        heldout_typology_case_ids=(),
+        unseen_generator_case_ids=(),
+    )
+    report = audit_split_overlap(records, manifest)
+    assert report.case_id_overlap == ("validation|calibration|same",)
+    with pytest.raises(ValueError, match="case ID overlap|generator seed overlap"):
+        assert_split_safe(report)
+
+
 def test_all_non_train_tracks_are_audited_against_train() -> None:
     manifest_fields = (
         ("validation_case_ids", "val"),

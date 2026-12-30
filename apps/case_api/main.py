@@ -309,6 +309,15 @@ def require_case_auth(
     else:
         cfg = AuthConfig.from_sources()
     principal = cfg.authenticate(authorization)
+    tenant_analysts: frozenset[str] = getattr(
+        request.app.state, "tenant_analysts", frozenset()
+    )
+    if tenant_analysts and principal.analyst_id not in tenant_analysts:
+        raise CaseApiAuthError(
+            status.HTTP_403_FORBIDDEN,
+            "FORBIDDEN",
+            "Identity is not provisioned for this organization",
+        )
     users = request.app.state.pilot_users
     route = request.scope["route"].path
     if users:
@@ -359,6 +368,37 @@ def create_app(
         tokens=auth_tokens,
         mode=auth_mode,
     )
+    runtime_environment = (os.getenv("CASE_API_ENV") or "development").strip().lower()
+    tenant_organization = (os.getenv("CASE_API_ORGANIZATION") or "").strip()
+    tenant_analysts = frozenset(
+        value.strip()
+        for value in (os.getenv("CASE_API_ANALYSTS") or "").split(",")
+        if value.strip()
+    )
+    if runtime_environment in {"prod", "production"} and (
+        initial_auth_config.mode != "required" or not initial_auth_config.bindings
+    ):
+        raise ValueError(
+            "Production Case API requires CASE_API_AUTH_MODE=required and a non-empty "
+            "CASE_API_TOKEN or CASE_API_TOKENS"
+        )
+    if runtime_environment in {"prod", "production"} and (
+        not tenant_organization or not tenant_analysts
+    ):
+        raise ValueError(
+            "Production Case API requires CASE_API_ORGANIZATION and CASE_API_ANALYSTS"
+        )
+    if runtime_environment in {"prod", "production"} and (
+        any(binding.analyst_id is None for binding in initial_auth_config.bindings)
+        or {binding.analyst_id for binding in initial_auth_config.bindings} != tenant_analysts
+    ):
+        raise ValueError(
+            "Production bearer bindings must be identity-bound and match CASE_API_ANALYSTS"
+        )
+    if runtime_environment in {"prod", "production"} and not (
+        database_url or os.getenv("DATABASE_URL")
+    ):
+        raise ValueError("Production Case API requires DATABASE_URL for dedicated tenant storage")
     auth_explicit = any(v is not None for v in (auth_token, auth_tokens, auth_mode))
     pilot_users = frozenset(
         x.strip() for x in os.getenv("CASE_API_PILOT_USERS", "").split(",") if x.strip()
@@ -383,12 +423,19 @@ def create_app(
                 PostgresEvidenceRepository,
                 PostgresGraphRepository,
                 create_storage_engine,
+                ensure_organization,
                 ensure_storage_schema,
             )
 
             try:
                 engine = create_storage_engine(resolved_db_url)
                 ensure_storage_schema(engine)
+                if tenant_organization and tenant_analysts:
+                    app.state.tenant_analysts = ensure_organization(
+                        engine,
+                        organization_id=tenant_organization,
+                        analysts=tenant_analysts,
+                    )
                 if not pilot_users and contains_investigation(engine):
                     raise RuntimeError("Protected pilot storage requires CASE_API_PILOT_USERS")
             except Exception as exc:
@@ -466,6 +513,8 @@ def create_app(
     application.state.auth_config = initial_auth_config
     application.state.auth_explicit = auth_explicit or bool(pilot_users)
     application.state.pilot_users = pilot_users
+    application.state.tenant_organization = tenant_organization
+    application.state.tenant_analysts = tenant_analysts
     application.state.hypothesis_rate_limiter = rate_limiter
 
     @application.middleware("http")
