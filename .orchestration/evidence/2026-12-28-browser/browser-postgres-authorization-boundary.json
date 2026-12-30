@@ -1,0 +1,12 @@
+{
+  "observed_at_utc": "2026-12-28T06:42:36Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8031/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54333",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "method": "Browser fetch calls rendered the authorization results from the live API. Token values are omitted.",
+  "checks": [["client organization on queue",422],["client organization on discovery",422],["foreign case workbench",403],["assigned pilot workbench",200]],
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-authorization-boundary.png",
+  "verdict": "PASS for observed server-assigned organization boundary and pilot scope checks",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This checks the pilot boundary and client organization rejection, not a multi-organization data fixture or every route."]
+}

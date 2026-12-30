@@ -58,7 +58,10 @@ services:
       ]
     environment:
       DATABASE_URL: postgresql+psycopg://fincrime:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in environment}@postgres:5432/fincrime
-      CASE_API_AUTH_MODE: ${CASE_API_AUTH_MODE:-optional}
+      CASE_API_AUTH_MODE: ${CASE_API_AUTH_MODE:-}
+      CASE_API_TOKEN: ${CASE_API_TOKEN:-}
+      CASE_API_TOKENS: ${CASE_API_TOKENS:-}
+      CASE_API_REVIEWERS: ${CASE_API_REVIEWERS:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,6 +75,37 @@ services:
           "-c",
           "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
         ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  case-ui:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  reverse-proxy:
+    profiles: ["proxy"]
+    image: nginx:1.27-alpine
+    depends_on:
+      case-api:
+        condition: service_healthy
+      case-ui:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8080/"]
       interval: 10s
       timeout: 5s
       retries: 6

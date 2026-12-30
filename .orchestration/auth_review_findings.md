@@ -1,0 +1,8 @@
+Auth review findings (read-only):
+- apps/case_api/main.py creates APIRouter(dependencies=[Depends(require_case_auth)]), so every /cases route enforces auth. /healthz and /metrics are public.
+- AuthConfig.authenticate in auth.py: required mode missing/malformed/unknown token => 401 UNAUTHORIZED with WWW-Authenticate: Bearer from exception handler. Optional/no bindings allows anonymous. Bound analyst mismatch => 403 FORBIDDEN.
+- pilot_users impose 403 OUTSIDE pilot scope unless required identity token belongs to configured pilot user and pilot case. Discovery/investigation also 403 when pilot access unavailable.
+- Reviewer semantics from tests/api/test_auth_review.py: non-reviewer ACCEPTED/REJECTED feedback => 403; reviewer without snapshot => 428 SNAPSHOT_REQUIRED; stale snapshot => 409 SNAPSHOT_CONFLICT; duplicate conflicting event => 409 FEEDBACK_CONFLICT; validation => 422 VALIDATION_ERROR. Test expects one accepted review per proposal under race (200 + 409).
+- create_case reserved source:* or bad snapshot hash => 422; duplicate case => 409 CASE_CONFLICT. pin requires If-Match => 428, stale => 409, unavailable persistence => 503.
+- Browser matrix: GET /cases no header => 401 + WWW-Authenticate; malformed Basic => 401; invalid Bearer => 401; valid bound token GET /cases => 200. POST feedback as analyst with adjudicationStatus ACCEPTED => 403; reviewer ACCEPTED missing snapshot => 428; stale snapshot => 409; malformed payload => 422. POST /cases duplicate => 409. Ensure error body shape {success:false,data:null,error:{code,message}}.
+- Targeted pytest could not collect under shell Python 3.9: tests import datetime.UTC, raising ImportError. Project .venv likely Python 3.12 should be used for execution.

@@ -1,0 +1,24 @@
+{
+  "observed_at_utc": "2026-12-28T06:48:54Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8033/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54335",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "checks": {
+    "headers": {"x_content_type_options":"nosniff","referrer_policy":"no-referrer","permissions_policy":"camera=(), microphone=(), geolocation=()"},
+    "pin": 200,
+    "maker_feedback": 200,
+    "checker_accept": 200,
+    "sar": 200,
+    "sar_snapshot_present": true,
+    "sar_source_present": true,
+    "sar_pinned_edge_present": true,
+    "sar_review_marker_present": true,
+    "sar_pin_count": 1,
+    "sar_latest_adjudication": "ACCEPTED",
+    "sar_hypothesis_status": "AI_UNAVAILABLE"
+  },
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-security-sar.png",
+  "verdict": "PASS for observed PostgreSQL response hardening and SAR trace fields",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This does not prove CSRF or all SAR source variants."]
+}

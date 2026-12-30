@@ -1,0 +1,13 @@
+{
+  "observed_at_utc": "2026-12-28T06:35:30Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8028/docs",
+  "backend": "Uvicorn restarted against the same disposable PostgreSQL 17 database on 127.0.0.1:54330",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "method": "Browser first performed pin and two-person feedback, then Uvicorn was stopped and started again. The same browser page fetched the persisted state.",
+  "before_restart": {"healthz":200,"pin":200,"maker_feedback":200,"checker_accept":200,"sar":200,"pin_count":1,"feedback_count":2,"adjudication":"ACCEPTED"},
+  "after_restart": {"healthz":200,"workbench":200,"sar":200,"feedback":200,"snapshot_retained":"e98ec1642447c54a96a39f33aa0b3aaf3b2e0560ad29f8c422e20456030a038e","pin_count":1,"feedback_count":2,"adjudication":"ACCEPTED","ai":"AI_UNAVAILABLE"},
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-browser-restart.png",
+  "verdict": "PASS for browser-observed PostgreSQL restart persistence",
+  "limitations": ["The browser provider was Playwright because CUA remains unavailable.","This does not prove full organization isolation, CSRF or complete SAR traceability."]
+}

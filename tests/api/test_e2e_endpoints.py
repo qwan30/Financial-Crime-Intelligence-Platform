@@ -425,3 +425,39 @@ def test_list_cases_query_validation_and_sar_with_cached_ai_claims(tmp_path: Pat
         assert "deepseek-v4-flash" in sar["markdownReport"]
         assert "50,000 USD layered via shell account" in sar["markdownReport"]
         assert "`ev-claim-01`" in sar["markdownReport"]
+
+
+def test_mixed_currencies_are_not_added_together(tmp_path: Path) -> None:
+    with TestClient(create_app(database_url=f"sqlite:///{tmp_path / 'mixed.db'}")) as client:
+        with client.app.state.engine.begin() as conn:
+            for node in ("x", "y"):
+                put_graph_node(conn, TraceNode(node_id=node, entity_type="ACCOUNT"))
+            for unit in ("VND", "USD"):
+                put_graph_edge(
+                    conn,
+                    TraceEdge(
+                        edge_id=unit,
+                        source="x",
+                        target="y",
+                        flow_amount=1000.0,
+                        relationship_type="TRANSFER",
+                        identity_confidence=None,
+                        currency=unit,
+                    ),
+                )
+        payload = _case_payload("mixed", "x", [], ["USD", "VND"], datetime(2026, 5, 1, tzinfo=UTC))
+        snapshot = client.post("/cases", json=payload).json()["data"]["snapshotHash"]
+        for unit in ("VND", "USD"):
+            pin = client.post(
+                "/cases/mixed/evidence/pin",
+                headers={"If-Match": snapshot},
+                json={"edge_id": unit, "is_pinned": True, "analyst_id": "a"},
+            )
+            snapshot = pin.json()["data"]["new_snapshot_hash"]
+        queue = client.get("/cases").json()["data"]["items"][0]
+        sar = client.get("/cases/mixed/sar").json()["data"]
+        assert queue["totalFlowAmount"] is None
+        assert sar["totalPinnedAmount"] is None
+        assert queue["flowByCurrency"] == sar["pinnedByCurrency"] == {"VND": 1000.0, "USD": 1000.0}
+        assert "1,000 USD" in sar["markdownReport"] and "1,000 VND" in sar["markdownReport"]
+        assert "2,000" not in sar["markdownReport"]

@@ -1,0 +1,16 @@
+{
+  "observed_at_utc": "2026-12-28T07:02:09Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8036/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54339",
+  "fixture": "five synthetic AMLSim cases modified only in disposable database so created_at and seed risk_score tie",
+  "method": "Browser fetched GET /cases?limit=5 twice and compared both responses with lexicographic case-ID order.",
+  "status": 200,
+  "total": 5,
+  "first": ["alert:amlsim-20k-fanin200:9985","alert:amlsim-20k-fanin200:9986","alert:amlsim-20k-fanin200:9988","alert:amlsim-20k-fanin200:9993","alert:amlsim-20k-fanin200:9999"],
+  "second_same": true,
+  "case_id_tie_order": true,
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-tie-order.png",
+  "verdict": "PASS for observed deterministic case-ID tie ordering and repeat stability",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This is one equal-key fixture and does not cover every database collation or concurrent mutation."]
+}

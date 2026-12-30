@@ -1,0 +1,22 @@
+{
+  "observed_at_utc": "2026-12-28T06:19:02Z",
+  "surface": "PostgreSQL 17 disposable API plus planned browser surface",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "postgres_api": {
+    "container": "postgres:17 disposable, port 54329",
+    "migration": "alembic upgrade head passed",
+    "full_suite": "uv run --locked pytest -q -rs passed 100%",
+    "verdict": "PASS"
+  },
+  "browser_attempt": {
+    "provider": "CUA",
+    "getState": "Browsers: Error: Local browser access is unavailable for this chat",
+    "native_chrome": "Computer Use stopped because it could not verify whether the current browser URL is allowed",
+    "verdict": "INCONCLUSIVE"
+  },
+  "security": "No tokens or passwords recorded",
+  "limitations": [
+    "No browser-rendered PostgreSQL Uvicorn page was observed in this resumed turn",
+    "The PostgreSQL API pass does not promote the browser real-surface axis to PASS"
+  ]
+}

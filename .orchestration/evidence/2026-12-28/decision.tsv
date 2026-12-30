@@ -1,0 +1,19 @@
+iteration	agent	scope	finding	change	verification	decision
+0	/root	baseline	Dirty b633a61, 26 changed and 13 untracked	Preserve checkout	SQLite 500 rows GET /cases?limit=5 5 SELECT, SAR 7 SELECT, discovery 404	BASELINE
+1	/root/a1	ledger and labels	8 synthetic cases and identity data	Separate synthetic oracle	13 passed in 1.92s, PostgreSQL not configured in author shell	INCONCLUSIVE
+1	/root/a2	conditional attribution	Single hub and joint bounds	Exhaustive enumeration	27 passed in 0.62s, 6756 allocations, 410 shortfalls	KEEP
+1	/root/a3	ranking	20 splits and disjoint cohorts	10 methods, k=100, mandatory first	210 rows, 3 tests	KEEP
+1	/root	authorization	AssertionError: assert 200 == 403	Scope users and filter SQL before counts	1 failed in 7.49s then 2 passed in 9.00s	KEEP
+1	/root/b1	identity and access	False shared_alias on account/alias collision, two source organizations visible	Request scoped match and dedicated storage	19 passed, 2 skipped in 5.63s, independent repro	FAIL
+1	/root/b2	balances, time, SAR	9007199254740996 vs 9007199254740995, simultaneous postings reorder changes overdraft	Require exact sum and time batch	40 passed but both counterexamples reproduced, E2E pending	FAIL
+1	/root/b3	ranking and leakage	Checked 20 split seeds, metrics and hash manifest	Independent temporary replay	210 True [], timing fields excluded, 25/25 mandatory, 6 material demotions for F11	PASS
+2	/root/a1	identity and time	Count each identifier reason separately, settle simultaneous batch	Group by posting time, retain ambiguous attribution	2 failed, 13 deselected in 2.60s then 15 passed in 2.33s	KEEP
+2	/root	intake and API	Isolation, aggregate VND, altered stored edge	Serialize organization check, cap eligible sum, validate against ledger	21 passed in 13.87s	KEEP
+2	/root/b1	access and identity	Independent SQLite and PostgreSQL rerun	Rechecked alias and case access	42 passed in 16.94s	PASS
+2	/root/b2	money and draft	Independent SQLite and PostgreSQL rerun	Rechecked order, limits and SAR	67 passed in 14.09s	PASS
+2	/root	CLI, HTTP, database restart	Separate Uvicorn processes	SQLite and PG plus legacy CLI queue	3 passed in 41.98s, 670 tests in initial full JUnit	KEEP
+3	/root	retry after pin	assert 200 == 409	Compare prior evidence set, add eight-scenario linkage and PG CI coverage	1 failed, 3 deselected in 4.56s then 1 passed, 3 deselected in 3.19s	KEEP
+3	/root	release gates	JUnit, format, lint, typing, build, Compose, research manifest	Recheck local checkout	671 passed in 112.53s (0:01:52), zero skips, 147 formatted, 81 typed, PSI 0.010245764 and verified True	KEEP
+3	/root/b1	pilot security and retry	Independent final authorization checks	Rechecked storage scope and guide	4 passed in 6.46s, stale retry after pin tested on SQLite	PASS
+3	/root/b2	CLI and evidence	Independent restart and artifact verification	Rechecked report, attribution, draft, API, HTTP	35 passed in 49.37s, 30 mismatch []	PASS
+4	/root	PowerShell manual client	Unquoted If-Match rejected by HTTP client	Quote entity tags in runbook	Windows PowerShell 5.1.26100.10248, widths 10000000 then 5000000, both submissions True and ACCEPTED	KEEP

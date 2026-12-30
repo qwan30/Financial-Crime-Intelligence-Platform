@@ -53,7 +53,8 @@ def test_app_profile_serves_backend_directly() -> None:
     services = data.get("services", {})
 
     assert {name for name, srv in services.items() if "app" in srv.get("profiles", [])} == {
-        "case-api"
+        "case-api",
+        "case-ui",
     }
     api_srv = services["case-api"]
     assert api_srv["build"]["dockerfile"] == "infra/Dockerfile.api"
@@ -62,6 +63,10 @@ def test_app_profile_serves_backend_directly() -> None:
     assert "/healthz" in " ".join(api_srv["healthcheck"]["test"])
     assert "alembic upgrade head" in " ".join(api_srv["command"])
 
+    ui_srv = services["case-ui"]
+    assert ui_srv["build"]["dockerfile"] == "infra/Dockerfile.frontend"
+    assert "healthcheck" in ui_srv
+
     dockerfile_api = Path("infra/Dockerfile.api")
     api_text = dockerfile_api.read_text(encoding="utf-8")
     assert "python:3.12-slim" in api_text
@@ -69,3 +74,9 @@ def test_app_profile_serves_backend_directly() -> None:
     assert "USER " in api_text
     assert "EXPOSE 8000" in api_text
     assert "apps.case_api.main:app" in api_text
+
+
+def test_compose_forwards_auth_configuration_without_overriding_api_defaults() -> None:
+    services = yaml.safe_load(Path("infra/docker-compose.yml").read_text())["services"]
+    for name in ("CASE_API_AUTH_MODE", "CASE_API_TOKEN", "CASE_API_TOKENS", "CASE_API_REVIEWERS"):
+        assert services["case-api"]["environment"][name] == "${" + name + ":-}"

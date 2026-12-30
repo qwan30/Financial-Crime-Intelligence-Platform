@@ -1,0 +1,8 @@
+iteration	scope	finding	change	verification	decision
+1	1,2	Alert origin and trace limits unclear	Versioned intake and evidence-bound traces	Source replay, 5 budget warnings, 2 ordering warnings	keep
+2	3	Queue ordering and repeated reads	SQL filtering, batching and stable order	219 to 5 SELECTs and 5 of 5 queue positions match CLI	keep
+3	4,5	Delayed retries and nested receipts	Current snapshot review and receipt validation	5 failed, 30 passed in 31.60s then broader selection 44 passed in 24.55s	keep
+4	1,3	Stored edges or evidence may diverge	Cross-check stored records and pins	4 failed, 10 deselected in 30.86s then broader selection 16 passed in 64.05s (0:01:04)	keep
+5	3,4	Mixed currencies and unsupported monetary claims	Group totals and require matching cited amounts	2 failed, 15 deselected in 4.54s then 2 passed, 15 deselected in 3.89s	keep
+6	4	Lowercase BRL mismatch	Extend case-insensitive codes and add BRL and NOK regression tests	Independent rerun 2 passed, 15 deselected in 3.26s	keep
+7	1-5	Integration and evidence	Fresh PostgreSQL and SQLite, Uvicorn restart, build and checks	618 passed in 99.21s (0:01:39) with zero skips, local checks only	keep

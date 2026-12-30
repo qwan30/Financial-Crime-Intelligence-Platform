@@ -1,0 +1,10 @@
+{
+  "observed_at_utc":"2026-12-28T03:20:10Z",
+  "surface":"http://127.0.0.1:8024/concurrency",
+  "fixture":"configs/pilot-alert.json synthetic source:demo:fan-in-07:v1",
+  "direct_same_origin":true,
+  "browser_result":"200/409",
+  "details":"Two browser-created POST /investigation requests used the same If-Match snapshot concurrently. One request committed the bounded result [5,000,000, 10,000,000] VND. The other returned SNAPSHOT_CONFLICT 409.",
+  "verdict":"PASS",
+  "screenshot":{"captured_in_CUA":false,"local_path":null}
+}

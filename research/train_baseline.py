@@ -238,8 +238,9 @@ def train_and_evaluate_baselines(
             "No live LLM, database, or research release.",
         ],
         "promotion_recommendation": (
-            "Exploratory run only: LightGBM shows higher ranking precision than LogisticRegression on retrospective features, "
-            "but cannot be promoted to release or temporal benchmark until label-availability semantics and split protocol are approved."
+            f"Exploratory run only: LightGBM minus LogisticRegression mean precision@{alert_budget} "
+            f"is {delta_p:+.6f} on retrospective features. The model "
+            "cannot be promoted to release or temporal benchmark until label-availability semantics and split protocol are approved."
         ),
     }
     write_run_artifact(output_dir / "evaluation.json", evaluation_report)

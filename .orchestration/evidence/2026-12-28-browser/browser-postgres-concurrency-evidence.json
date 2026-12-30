@@ -1,0 +1,14 @@
+{
+  "observed_at_utc": "2026-12-28T06:47:06Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8032/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54334",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "method": "Browser issued two distinct investigation writes concurrently with the same If-Match snapshot. The page rendered the actual returned statuses and error code.",
+  "attempt": 3,
+  "initial_snapshot": "446422a328a3180400eb736f2f53f72ab1880652fd2cf549a03262bc187adbc1",
+  "results": [["concurrent t3",409,"SNAPSHOT_CONFLICT"],["concurrent t1",200,"committed"]],
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-concurrency.png",
+  "verdict": "PASS for one PostgreSQL browser concurrency race with one conflict and one commit",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This is one synthetic race and does not prove all transaction interleavings."]
+}

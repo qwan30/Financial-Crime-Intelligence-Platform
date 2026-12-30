@@ -1,0 +1,17 @@
+{
+  "observed_at_utc": "2026-12-28T06:38:18Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8029/docs",
+  "backend": "live Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54331",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "direct_same_origin": true,
+  "method": "All displayed rows were returned by browser JavaScript fetch calls from the rendered page. Token values are omitted.",
+  "visible_checks": [
+    ["healthz",200],["docs",200],["missing bearer",401],["cases",200],["discovery",200],["workbench",200],["missing If-Match",428],["first investigation",200],["stale selection",409],["bounded investigation",200],["validation",422],["outside scope",403],["maker feedback",200],["maker self-accept",403],["checker accept",200],["SAR draft",200]
+  ],
+  "visible_bounds": "[0, 10,000,000] then [5,000,000, 10,000,000] VND",
+  "visible_ai_status": "AI_UNAVAILABLE",
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-browser-live.png",
+  "verdict": "PASS for 16 live browser-observed PostgreSQL route and policy states",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","The page is a temporary same-origin evidence table over the real Swagger route because no custom frontend exists.","This artifact does not prove CSRF, complete organization isolation, queue ordering, or full SAR traceability."]
+}

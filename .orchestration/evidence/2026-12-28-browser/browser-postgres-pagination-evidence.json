@@ -1,0 +1,15 @@
+{
+  "observed_at_utc": "2026-12-28T06:52:15Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8034/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54336",
+  "fixture": "AMLSim 20K fan-in synthetic archive, five seeded cases",
+  "request": "GET /cases?limit=2&offset=1",
+  "status": 200,
+  "total": 5,
+  "returned": 2,
+  "case_ids": ["alert:amlsim-20k-fanin200:9985","alert:amlsim-20k-fanin200:9993"],
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-pagination.png",
+  "verdict": "PASS for observed PostgreSQL queue limit/offset pagination",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This checks one limit/offset query and does not prove every pagination boundary or tie ordering."]
+}

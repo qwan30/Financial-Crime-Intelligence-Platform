@@ -1,0 +1,32 @@
+{
+  "observed_at_utc": "2026-12-28T03:02:33Z",
+  "browser": {"provider":"Chrome extension CUA", "direct_tabs":["http://127.0.0.1:8017/healthz","http://127.0.0.1:8017/docs"], "harness_tabs":["http://127.0.0.1:8020/","http://127.0.0.1:8021/","http://127.0.0.1:8022/"]},
+  "fixture": "configs/pilot-alert.json synthetic source:demo:fan-in-07:v1",
+  "auth_context": "role labels maker/checker only, token values omitted",
+  "data_redaction": "pass",
+  "records": [
+    {"id":"healthz","url":"http://127.0.0.1:8017/healthz","method":"GET","status":200,"visible":"{status:ok}","verdict":"PASS"},
+    {"id":"docs","url":"http://127.0.0.1:8017/docs","method":"GET","status":200,"visible":"Swagger UI rendered Case API 0.1.0 OAS 3.1 with health, queue, discovery, investigation, SAR, workbench operations","verdict":"PASS"},
+    {"id":"unauth_discovery","url":"http://127.0.0.1:8017/cases/<synthetic-case>/discovery?q=hub","method":"GET","status":401,"visible":"UNAUTHORIZED Missing Authorization Bearer token","verdict":"PASS"},
+    {"id":"pilot_scope","url":"http://127.0.0.1:8017/cases/other-case/discovery?q=hub","method":"GET","role":"maker","status":403,"visible":"FORBIDDEN Outside assigned pilot scope","verdict":"PASS"},
+    {"id":"discovery","url":"http://127.0.0.1:8017/cases/<synthetic-case>/discovery?q=hub","method":"GET","role":"maker","status":200,"visible":"candidate hub/entity-hub, posted t1/t2/t3/t5 and blocked/pending t6/t7, eligible 3 and excluded late 1","verdict":"PASS"},
+    {"id":"workbench","url":"http://127.0.0.1:8017/cases/<synthetic-case>/workbench","method":"GET","role":"maker","status":200,"visible":"case snapshot, trace graph, pinningAvailable true, hypothesis AI_UNAVAILABLE and LLM_OFF","verdict":"PASS"},
+    {"id":"missing_if_match","url":"http://127.0.0.1:8017/cases/<synthetic-case>/investigation","method":"POST","role":"maker","status":428,"visible":"SNAPSHOT_REQUIRED If-Match header is required","verdict":"PASS"},
+    {"id":"pin","url":"http://127.0.0.1:8017/cases/<synthetic-case>/evidence/pin","method":"POST","role":"maker","status":200,"visible":"t1 pinned, new snapshot produced, VND 7,000,000","verdict":"PASS"},
+    {"id":"investigation_false","url":"http://127.0.0.1:8017/cases/<synthetic-case>/investigation","method":"POST","role":"maker","status":200,"visible":"conditional bounds [0, 10,000,000] VND, no inference of unlawful origin","verdict":"PASS"},
+    {"id":"investigation_stale","url":"http://127.0.0.1:8017/cases/<synthetic-case>/investigation","method":"POST","role":"maker","status":409,"visible":"SNAPSHOT_CONFLICT Refresh the investigation snapshot for stale snapshot with new selection","verdict":"PASS"},
+    {"id":"investigation_true","url":"http://127.0.0.1:8017/cases/<synthetic-case>/investigation","method":"POST","role":"maker","status":200,"visible":"bounded [5,000,000, 10,000,000] VND and settlement-reference next evidence","verdict":"PASS"},
+    {"id":"self_accept","url":"http://127.0.0.1:8017/cases/<synthetic-case>/feedback","method":"POST","role":"maker","status":403,"visible":"FORBIDDEN Reviewer role required","verdict":"PASS"},
+    {"id":"checker_accept","url":"http://127.0.0.1:8017/cases/<synthetic-case>/feedback","method":"POST","role":"checker","status":200,"visible":"accepted","verdict":"PASS"},
+    {"id":"sar","url":"http://127.0.0.1:8017/cases/<synthetic-case>/sar","method":"GET","role":"checker","status":200,"visible":"DRAFT Human review required, pinCount 1, pinnedByCurrency VND 7,000,000, latestAdjudicationStatus ACCEPTED, AI_UNAVAILABLE, cited t1/t2/t3/t5 and snapshot history","verdict":"PASS"},
+    {"id":"queue","url":"http://127.0.0.1:8017/cases","method":"GET","role":"maker","status":200,"visible":"one synthetic case, pinCount 1, feedbackCount 2, latest adjudication ACCEPTED","verdict":"PASS"},
+    {"id":"validation","url":"http://127.0.0.1:8017/cases/<synthetic-case>/discovery?q=!!","method":"GET","role":"maker","status":422,"visible":"VALIDATION_ERROR Invalid pilot request","verdict":"PASS"}
+  ],
+  "screenshot": {"captured_in_CUA": true, "local_path": null, "note":"CUA screenshot was visibly captured for the validation page. The CUA API did not expose a durable local screenshot path in this run."},
+  "limitations": [
+    "Authenticated route checks used a temporary loopback browser harness that proxied to Uvicorn and injected synthetic role tokens server-side because Swagger UI omitted the manually filled Authorization header. This is browser-rendered evidence with a harness boundary, not a direct browser Authorization-header proof.",
+    "No custom frontend exists in this checkout. Workbench, discovery, investigation and SAR are JSON API surfaces rendered by the harness.",
+    "Reload/restart idempotence, concurrent update race, multi-case ordering, full organization isolation, CSRF/security headers, PostgreSQL browser integration and durable screenshot files remain INCONCLUSIVE.",
+    "An initial unchanged-snapshot retry returned idempotent 200 and was not counted as a conflict. The later stale-selection request returned the measured 409."
+  ]
+}

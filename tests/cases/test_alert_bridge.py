@@ -5,7 +5,7 @@ import json
 import subprocess
 import sys
 import tarfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -94,7 +94,7 @@ def _synthetic_bridge_events() -> list[TransactionEvent]:
     ]
 
 
-def test_bridge_events_to_cases_persists_causal_graph_and_balanced_evidence(
+def test_bridge_events_to_cases_persists_temporal_candidates_and_unknown_context(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "nested" / "bridge_test.db"
@@ -176,9 +176,76 @@ def test_bridge_events_to_cases_persists_causal_graph_and_balanced_evidence(
             EvidenceCategory.OBSERVED,
         }.issubset(categories)
         assert EvidencePolarity.SUPPORTING in polarities
-        assert EvidencePolarity.MITIGATING in polarities
+        assert polarities == {EvidencePolarity.SUPPORTING, EvidencePolarity.UNKNOWN}
+        context = next(it for it in ev_items if it.category == EvidenceCategory.OBSERVED)
+        assert context.polarity == EvidencePolarity.UNKNOWN
+        assert context.confidence is None
+        assert "5 direct counterparties" in context.payload_summary
+        assert "unverified KYC" in context.payload_summary
     finally:
         engine.dispose()
+
+
+def test_trace_evidence_reports_limits_and_same_time_uncertainty(tmp_path: Path) -> None:
+    events = _synthetic_bridge_events()
+    events[4] = events[4].model_copy(update={"event_time": events[3].event_time})
+    for limit in (1, 20):
+        url = f"sqlite:///{tmp_path / f'trace-{limit}.db'}"
+        summary = bridge_events_to_cases(
+            events,
+            database_url=url,
+            cutoff=datetime(2026, 5, 1, 10, tzinfo=UTC),
+            max_edges=limit,
+            top_k=1,
+        )[0]
+        engine = create_engine(url)
+        try:
+            case = PostgresCaseRepository(engine).get(summary.case_id)
+            items = PostgresEvidenceRepository(engine).get_many(case.evidence_ids)
+            trace = next(it for it in items if it.category == EvidenceCategory.TRACE)
+            assert "causal" not in trace.payload_summary
+            assert "not proof of funds attribution" in trace.payload_summary
+            if limit == 1:
+                assert "status=TRUNCATED" in trace.payload_summary
+                assert "stop_reasons=EDGE_BUDGET" in trace.payload_summary
+                context = next(it for it in items if it.category == EvidenceCategory.OBSERVED)
+                assert "5 direct counterparties" in context.payload_summary
+            else:
+                assert "SAME_TIMESTAMP_ORDER_UNKNOWN" in trace.payload_summary
+        finally:
+            engine.dispose()
+
+
+def test_alert_snapshot_binds_eligible_content_and_trace_configuration(tmp_path: Path) -> None:
+    cutoff = datetime(2026, 1, 1, 2, tzinfo=UTC)
+    events = [
+        TransactionEvent("r0", "A", "B", 100000.0, cutoff - timedelta(hours=2)),
+        TransactionEvent("r1", "B", "C", 100000.0, cutoff - timedelta(hours=1)),
+        TransactionEvent("r2", "D", "E", 1.0, cutoff),
+    ]
+
+    def snapshot(tag: str, rows: list[TransactionEvent], max_edges: int = 40) -> str:
+        summary = bridge_events_to_cases(
+            rows,
+            database_url=f"sqlite:///{tmp_path / (tag + '.db')}",
+            source_id="sim-vnd",
+            top_k=1,
+            max_edges=max_edges,
+            cutoff=cutoff,
+        )[0]
+        assert summary.case_id == "alert:sim-vnd:B"
+        return summary.snapshot_hash
+
+    initial = snapshot("initial", events)
+    assert initial == snapshot("reversed", list(reversed(events)))
+    future = TransactionEvent("future", "A", "B", 1000.0, cutoff + timedelta(microseconds=1))
+    assert initial == snapshot("future", [*events, future])
+    changed = [event.model_copy(update={"amount": 200000.0}) for event in events[:2]]
+    assert initial != snapshot("amount", [*changed, events[2]])
+    assert initial != snapshot("other", [*events[:2], events[2].model_copy(update={"amount": 2.0})])
+    tick = events[2].model_copy(update={"event_time": cutoff - timedelta(microseconds=1)})
+    assert initial != snapshot("time", [*events[:2], tick])
+    assert initial != snapshot("config", events, max_edges=39)
 
 
 def _write_synthetic_amlsim_tgz(archive_path: Path) -> None:

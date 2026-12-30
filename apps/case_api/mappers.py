@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
+from math import fsum
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from fincrime.agent.tools import TraceEdge, TypologyTag
 from fincrime.cases.models import (
@@ -62,6 +63,14 @@ class CaseResponse(BaseDTO):
     snapshot_hash: str
 
 
+def flow_totals(edges: Iterable[TraceEdge]) -> tuple[float | None, dict[str, float]]:
+    grouped: dict[str, list[float]] = {}
+    for edge in edges:
+        grouped.setdefault(edge.currency or "UNKNOWN", []).append(edge.flow_amount)
+    totals = {unit: fsum(values) for unit, values in sorted(grouped.items())}
+    return (next(iter(totals.values()), 0.0) if len(totals) <= 1 else None), totals
+
+
 class CaseQueueItemResponse(BaseDTO):
     case_id: str
     seed_entity: str
@@ -69,8 +78,11 @@ class CaseQueueItemResponse(BaseDTO):
     snapshot_hash: str
     evidence_count: int
     trace_edge_count: int
+    seed_risk_score: float | None = None
+    missing_edge_count: int = 0
     max_risk_score: float | None = None
-    total_flow_amount: float = 0.0
+    total_flow_amount: float | None = 0.0
+    flow_by_currency: dict[str, float] = Field(default_factory=dict)
     pin_count: int = 0
     feedback_count: int = 0
     latest_disposition: str | None = None
@@ -105,10 +117,12 @@ class SarReportResponse(BaseDTO):
     seed_entity: str
     snapshot_hash: str
     pin_count: int
-    total_pinned_amount: float
+    total_pinned_amount: float | None
+    pinned_by_currency: dict[str, float]
     supporting_evidence_count: int
     mitigating_evidence_count: int
     latest_disposition: str | None = None
+    latest_adjudication_status: str | None = None
     hypothesis_status: str
     hypothesis_summary: str
     markdown_report: str
@@ -144,7 +158,7 @@ class TraceEdgeResponse(BaseDTO):
     target: str
     flow_amount: float
     relationship_type: str
-    identity_confidence: float
+    identity_confidence: float | None
     currency: str | None = None
     timestamp: str | None = None
 
@@ -194,8 +208,8 @@ class PinEvidenceResult(BaseDTO):
 class PinEvidenceRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    edge_id: str = Field(min_length=1)
-    analyst_id: str = Field(min_length=1)
+    edge_id: str = Field(min_length=1, max_length=128)
+    analyst_id: str = Field(min_length=1, max_length=128)
     is_pinned: bool = Field(strict=True)
     typology_tag: TypologyTag | None = None
 
@@ -267,7 +281,7 @@ class CreateCaseRequest(BaseDTO):
     seed_entity: str = Field(min_length=1, max_length=128)
     evidence_ids: list[str] = Field(default_factory=list, max_length=1000)
     trace_edge_ids: list[str] = Field(default_factory=list, max_length=1000)
-    created_at: datetime | None = None
+    created_at: AwareDatetime | None = None
     snapshot_hash: str = Field(min_length=64, max_length=64)
 
 
@@ -277,9 +291,16 @@ class FeedbackRequest(BaseDTO):
     reason: str = Field(min_length=1, max_length=2000)
     model_version: str | None = Field(default=None, max_length=128)
     event_id: str | None = Field(default=None, max_length=128)
-    created_at: datetime | None = None
+    created_at: AwareDatetime | None = None
     snapshot_hash: str | None = Field(default=None, min_length=64, max_length=64)
     adjudication_status: AdjudicationStatus = AdjudicationStatus.PENDING
+
+    @field_validator("analyst_id", "reason")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Field must be non-blank")
+        return value.strip()
 
 
 def format_utc_timestamp(dt: datetime) -> str:

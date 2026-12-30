@@ -1,0 +1,14 @@
+{
+  "observed_at_utc": "2026-12-28T06:40:52Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8030/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54332",
+  "fixture": "AMLSim 20K fan-in synthetic archive, top-k 5, AI disabled",
+  "method": "Browser fetch GET /cases?limit=5 and rendered the returned IDs in the page.",
+  "status": 200,
+  "total": 5,
+  "case_ids": ["alert:amlsim-20k-fanin200:9988","alert:amlsim-20k-fanin200:9985","alert:amlsim-20k-fanin200:9993","alert:amlsim-20k-fanin200:9999","alert:amlsim-20k-fanin200:9986"],
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-queue-order.png",
+  "verdict": "PASS for five-case PostgreSQL browser queue ordering",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This checks the seeded queue ordering and does not prove organization isolation or all pagination variants."]
+}

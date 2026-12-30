@@ -1,0 +1,12 @@
+{
+  "observed_at_utc": "2026-12-28T07:06:41Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8038/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54341",
+  "fixture": "two synthetic source alerts: assigned pilot and source:demo:foreign:v1",
+  "method": "Browser called every foreign-case route with the assigned pilot Bearer and compared the assigned workbench.",
+  "checks": [["queue",200],["foreign case",403],["foreign workbench",403],["foreign SAR",403],["foreign feedback",403],["foreign discovery",403],["foreign investigation",403],["own workbench",200]],
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-foreign-case.png",
+  "verdict": "PASS for observed foreign-case object and route isolation",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This is two synthetic organizations/cases and not a proof for every future tenant configuration."]
+}

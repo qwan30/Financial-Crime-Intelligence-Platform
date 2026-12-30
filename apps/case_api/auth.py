@@ -31,6 +31,8 @@ class TokenBinding:
 @dataclass(frozen=True, slots=True)
 class AuthPrincipal:
     authenticated: bool
+    required: bool = False
+    reviewer: bool = False
     analyst_id: str | None = None
 
 
@@ -60,6 +62,7 @@ def _parse_bound_pair(raw: str) -> TokenBinding:
 class AuthConfig:
     mode: AuthMode
     bindings: tuple[TokenBinding, ...]
+    reviewers: frozenset[str] = frozenset()
 
     @classmethod
     def from_sources(
@@ -95,7 +98,16 @@ class AuthConfig:
         else:
             resolved_mode = "required" if bindings else "optional"
 
-        return cls(mode=resolved_mode, bindings=tuple(bindings))
+        reviewers = frozenset(
+            name.strip() for name in os.getenv("CASE_API_REVIEWERS", "").split(",") if name.strip()
+        )
+        if len({binding.token for binding in bindings}) != len(bindings):
+            raise ValueError("Case API bearer tokens must be unique")
+        if reviewers and resolved_mode != "required":
+            raise ValueError("CASE_API_REVIEWERS requires required authentication")
+        if reviewers.difference(binding.analyst_id for binding in bindings):
+            raise ValueError("Each CASE_API_REVIEWERS identity needs a bound token")
+        return cls(mode=resolved_mode, bindings=tuple(bindings), reviewers=reviewers)
 
     def authenticate(self, authorization: str | None) -> AuthPrincipal:
         header = (authorization or "").strip()
@@ -122,7 +134,10 @@ class AuthConfig:
         provided = parts[1].strip()
         matched: TokenBinding | None = None
         for binding in self.bindings:
-            if secrets.compare_digest(provided, binding.token) and matched is None:
+            if (
+                secrets.compare_digest(provided.encode(), binding.token.encode())
+                and matched is None
+            ):
                 matched = binding
 
         if matched is None:
@@ -131,10 +146,19 @@ class AuthConfig:
                 "UNAUTHORIZED",
                 "Invalid bearer token",
             )
-        return AuthPrincipal(authenticated=True, analyst_id=matched.analyst_id)
+        return AuthPrincipal(
+            authenticated=True,
+            analyst_id=matched.analyst_id,
+            required=self.mode == "required",
+            reviewer=matched.analyst_id in self.reviewers,
+        )
 
 
 def enforce_analyst_match(principal: AuthPrincipal, requested_analyst_id: str) -> None:
+    if principal.required and principal.analyst_id is None:
+        raise CaseApiAuthError(
+            status.HTTP_403_FORBIDDEN, "FORBIDDEN", "An analyst-bound token is required"
+        )
     if principal.analyst_id is not None and requested_analyst_id != principal.analyst_id:
         raise CaseApiAuthError(
             status.HTTP_403_FORBIDDEN,

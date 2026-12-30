@@ -1,0 +1,12 @@
+{
+  "color": {
+    "canvas": "#F4F7FB", "surface": "#FFFFFF", "surfaceMuted": "#F8FAFC", "chrome": "#172033",
+    "text": "#172033", "textSecondary": "#475569", "border": "#D9E1EC", "accent": "#3467D6",
+    "successText": "#166534", "successSurface": "#DCFCE7", "warningText": "#92400E", "warningSurface": "#FEF3C7",
+    "dangerText": "#991B1B", "dangerSurface": "#FEE2E2"
+  },
+  "space": { "1": "4px", "2": "8px", "3": "12px", "4": "16px", "6": "24px", "8": "32px" },
+  "radius": { "sm": "8px", "md": "12px", "lg": "16px", "pill": "999px" },
+  "type": { "sans": "Inter, ui-sans-serif, system-ui, sans-serif", "mono": "ui-monospace, SFMono-Regular, Menlo, monospace" },
+  "target": { "minimum": "44px" }
+}

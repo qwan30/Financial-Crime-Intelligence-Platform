@@ -20,13 +20,14 @@ from fincrime.evidence.models import (
     compute_sha256_hex,
 )
 from fincrime.storage.postgres import (
+    advance_snapshot,
     case_evidence,
-    case_snapshots,
     cases,
     evidence_items,
     graph_edges,
     graph_nodes,
     put_evidence,
+    read_graph_edges,
     validate_jsonb_payload,
 )
 
@@ -65,21 +66,33 @@ class PinnedCase(BaseModel):
     case: CaseSnapshot
     evidence: tuple[EvidenceItem, ...]
     pins: tuple[PinnedTransaction, ...]
+    edges: tuple[TraceEdge, ...]
 
 
 class PinningService:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _load_pinned_case(self, conn: Connection, current_case: CaseSnapshot) -> PinnedCase:
+    def load_pinned_case(self, conn: Connection, current_case: CaseSnapshot) -> PinnedCase:
         ev_stmt = select(evidence_items).where(
             evidence_items.c.evidence_id.in_(current_case.evidence_ids)
         )
         ev_rows = conn.execute(ev_stmt).all()
-        ev_map = {
-            row.evidence_id: validate_jsonb_payload(EvidenceItem, row.payload) for row in ev_rows
-        }
-        evidence_list = [ev_map[eid] for eid in current_case.evidence_ids if eid in ev_map]
+        ev_map = {}
+        for row in ev_rows:
+            try:
+                item = validate_jsonb_payload(EvidenceItem, row.payload)
+            except ValueError as exc:
+                raise ReferentialIntegrityError("Invalid stored evidence") from exc
+            if (
+                item.evidence_id != row.evidence_id
+                or canonical_json_bytes(item.model_dump()) != row.canonical_bytes
+            ):
+                raise ReferentialIntegrityError("Stored evidence does not match its record")
+            ev_map[row.evidence_id] = item
+        if set(current_case.evidence_ids) != ev_map.keys():
+            raise ReferentialIntegrityError("Case evidence is incomplete")
+        evidence_list = [ev_map[eid] for eid in current_case.evidence_ids]
 
         pin_stmt = select(case_evidence).where(
             case_evidence.c.case_id == current_case.case_id,
@@ -88,43 +101,55 @@ class PinningService:
         pin_rows = conn.execute(pin_stmt).all()
 
         pins: list[PinnedTransaction] = []
-        if pin_rows:
-            edge_ids = [r.edge_id for r in pin_rows]
-            edge_stmt = select(graph_edges).where(graph_edges.c.edge_id.in_(edge_ids))
-            edge_rows = conn.execute(edge_stmt).all()
-            edge_map = {r.edge_id: validate_jsonb_payload(TraceEdge, r.payload) for r in edge_rows}
-
-            for r in pin_rows:
-                if r.edge_id in edge_map:
-                    pins.append(
-                        PinnedTransaction(
-                            edge_id=r.edge_id,
-                            evidence_id=r.evidence_id,
-                            analyst_id=r.analyst_id,
-                            typology_tag=r.typology_tag,
-                            updated_at=r.updated_at,
-                            transaction=edge_map[r.edge_id],
-                        )
-                    )
+        edge_map = read_graph_edges(conn, current_case.trace_edge_ids)
+        if set(current_case.trace_edge_ids) != edge_map.keys():
+            raise ReferentialIntegrityError("Case transactions are incomplete")
+        for r in pin_rows:
+            observed = ev_map.get(r.evidence_id)
+            edge = edge_map.get(r.edge_id)
+            if (
+                edge is None
+                or observed is None
+                or observed.category != EvidenceCategory.OBSERVED
+                or observed.source_reference != f"edge:{r.edge_id}"
+                or observed.payload_summary.encode()
+                != canonical_json_bytes(edge.model_dump(mode="json"))
+            ):
+                raise ReferentialIntegrityError("Pinned evidence does not match its transaction")
+            pins.append(
+                PinnedTransaction(
+                    edge_id=r.edge_id,
+                    evidence_id=r.evidence_id,
+                    analyst_id=r.analyst_id,
+                    typology_tag=r.typology_tag,
+                    updated_at=r.updated_at,
+                    transaction=edge_map[r.edge_id],
+                )
+            )
         pins.sort(key=lambda p: p.edge_id)
 
         return PinnedCase(
             case=current_case,
             evidence=tuple(evidence_list),
             pins=tuple(pins),
+            edges=tuple(edge_map[eid] for eid in current_case.trace_edge_ids),
         )
 
     def read(self, case_id: str) -> PinnedCase:
         with self._engine.connect() as conn:
+            if conn.dialect.name == "sqlite":
+                conn.exec_driver_sql("BEGIN")
             stmt = select(cases).where(cases.c.case_id == case_id).with_for_update(read=True)
             row = conn.execute(stmt).first()
             if row is None:
                 raise CaseNotFound(f"Case '{case_id}' not found.")
             current_case = validate_jsonb_payload(CaseSnapshot, row.payload)
-            return self._load_pinned_case(conn, current_case)
+            return self.load_pinned_case(conn, current_case)
 
     def set_pin(self, case_id: str, command: PinCommand, expected_snapshot_hash: str) -> PinnedCase:
         with self._engine.begin() as conn:
+            if conn.dialect.name == "sqlite":
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
             stmt = select(cases).where(cases.c.case_id == case_id).with_for_update()
             case_row = conn.execute(stmt).first()
             if case_row is None:
@@ -165,9 +190,9 @@ class PinningService:
                 and existing_pin.is_pinned == command.is_pinned
                 and existing_pin.typology_tag == command.typology_tag
             ):
-                return self._load_pinned_case(conn, current_case)
+                return self.load_pinned_case(conn, current_case)
             if existing_pin is None and not command.is_pinned:
-                return self._load_pinned_case(conn, current_case)
+                return self.load_pinned_case(conn, current_case)
 
             now_utc = datetime.now(UTC)
 
@@ -261,26 +286,7 @@ class PinningService:
                 trace_edge_ids=current_case.trace_edge_ids,
                 created_at=current_case.created_at,
             )
-            new_case_bytes = canonical_json_bytes(
-                new_case.model_dump(mode="python", by_alias=False)
-            )
-
-            conn.execute(
-                insert(case_snapshots).values(
-                    case_id=new_case.case_id,
-                    snapshot_hash=new_case.snapshot_hash,
-                    payload=new_case.model_dump(mode="json"),
-                    canonical_bytes=new_case_bytes,
-                )
-            )
-            conn.execute(
-                cases.update()
-                .where(cases.c.case_id == new_case.case_id)
-                .values(
-                    payload=new_case.model_dump(mode="json"),
-                    canonical_bytes=new_case_bytes,
-                )
-            )
+            advance_snapshot(conn, new_case)
 
             if existing_pin is None:
                 conn.execute(
@@ -309,4 +315,4 @@ class PinningService:
                     )
                 )
 
-            return self._load_pinned_case(conn, new_case)
+            return self.load_pinned_case(conn, new_case)

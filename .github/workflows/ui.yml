@@ -1,0 +1,68 @@
+name: UI Browser Tests
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+concurrency:
+  group: ui-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-build:
+    name: React Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/case_ui/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix apps/case_ui
+
+      - name: Build frontend
+        run: npm run build --prefix apps/case_ui
+
+  playwright:
+    name: Playwright Workbench Journey
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/ui/playwright/package-lock.json
+
+      - name: Install UI test dependencies
+        run: npm ci --prefix tests/ui/playwright
+
+      - name: Install Chromium
+        run: npx --prefix tests/ui/playwright playwright install --with-deps chromium
+
+      - name: Run Playwright suite
+        run: npm --prefix tests/ui/playwright test
+
+      - name: Run React Playwright suite
+        run: npm --prefix tests/ui/playwright run test:react
+
+      - name: Upload Playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-ui-artifacts
+          path: |
+            tests/ui/playwright/playwright-report
+            tests/ui/playwright/test-results
+          if-no-files-found: ignore

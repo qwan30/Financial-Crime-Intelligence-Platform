@@ -126,6 +126,27 @@ def test_deepseek_provider_invalid_json_raises_invalid_output_error() -> None:
     assert attempt.actual_output == 80
 
 
+@pytest.mark.parametrize("response_body", [[], {"choices": [None]}, {"choices": [{"message": []}]}])
+def test_deepseek_provider_invalid_response_shape_raises_invalid_output_error(
+    response_body: object,
+) -> None:
+    settings = DeepSeekSettings(api_key=SecretStr("sk-test-key"))
+    controller = BudgetController(settings=settings)
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(status_code=200, json=response_body)
+        )
+    )
+    provider = GuardedDeepSeekProvider(
+        settings=settings,
+        budget_controller=controller,
+        client=client,
+    )
+
+    with pytest.raises(AIInvalidOutputError, match="invalid structured output"):
+        provider.generate_hypothesis(case_id="case-bad-shape", prompt="Analyze case")
+
+
 def test_deepseek_provider_invalid_schema_raises_invalid_output_error() -> None:
     settings = DeepSeekSettings(api_key=SecretStr("sk-test-key"))
     controller = BudgetController(settings=settings)

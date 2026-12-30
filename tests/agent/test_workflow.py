@@ -545,3 +545,27 @@ def test_workflow_accepts_numerically_grounded_claim() -> None:
     hypo = workflow.run("case-grounded-01")
     assert hypo.status == HypothesisStatus.HYPOTHESIS_GENERATED
     assert len(hypo.claims) == 1
+    raw_ai_output["summary"] = "Transferred 500,000 USD"
+    assert workflow.run("case-grounded-01").status == HypothesisStatus.AI_INVALID_OUTPUT
+
+
+def test_currency_claims_need_amounts_in_cited_evidence() -> None:
+    evidence = _make_summary_evidence("ev:notice", "KYC missing, high velocity")
+    assert not is_claim_numerically_grounded("Transferred 7,000,000 VND", [evidence])
+    assert not is_claim_numerically_grounded("Transferred 42 USD", [evidence])
+    assert not is_claim_numerically_grounded(
+        "Transferred 7,000,000 USD", [_make_summary_evidence("ev:vnd", "Transfer 7,000,000 VND")]
+    )
+
+    vnd = _make_summary_evidence("ev:transfer", "Transfer 7,000,000 VND")
+    for claim in (
+        "Transferred 7,000,000 CAD",
+        "Transferred 42 CAD",
+        "Transferred 7000000 cad",
+        "Transferred 7000000 brl",
+        "Transferred 7000000 nOk",
+        "CAD7000000",
+        "Transferred 7000000CAD",
+    ):
+        assert not is_claim_numerically_grounded(claim, [vnd])
+    assert is_claim_numerically_grounded("CAD 42", [_make_summary_evidence("ev:cad", "42 CAD")])

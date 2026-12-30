@@ -514,3 +514,42 @@ def test_manifest_build_and_verify_enforces_junit_xml_receipt(tmp_path: Path) ->
             sha_resolver=sha_fn,
             junit_xml_path=xxe_xml,
         )
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        '<testsuites><testsuite tests="1"><testsuite tests="1" skipped="1"/></testsuite></testsuites>',
+        '<testsuite tests="1"><testsuite tests="1" failures="1"/></testsuite>',
+        '<testsuites tests="abc"><testsuite tests="1"/></testsuites>',
+        '<testsuites tests="2"><testsuite tests="1"/></testsuites>',
+        '<testsuites skipped="0"><testsuite tests="2" skipped="1"/></testsuites>',
+        '<testsuite tests="1" skipped="1"/>',
+        '<testsuite tests="1"><testcase><skipped/></testcase></testsuite>',
+        '<testsuite tests="1" skipped="-1"/>',
+        '<testsuite tests="1" skipped="2"/>',
+    ],
+)
+def test_invalid_or_unexecuted_receipt(tmp_path: Path, xml: str) -> None:
+    receipt = tmp_path / "receipt.xml"
+    receipt.write_text(xml, encoding="utf-8")
+    assert verify_junit_xml_receipt(receipt) is False
+
+
+def test_partial_ci_receipt_cannot_authorize_release(tmp_path: Path) -> None:
+    receipt = tmp_path / "receipt.xml"
+    receipt.write_text('<testsuite tests="2" skipped="1"/>', encoding="utf-8")
+    assert verify_junit_xml_receipt(receipt)
+    artifacts = _create_dummy_files(tmp_path, list(get_mandatory_inventory("RESEARCH_RELEASE")))
+    args = {
+        "status": "RESEARCH_RELEASE",
+        "artifacts": artifacts,
+        "psi_drift_result": PSIDriftResult(psi=0.02, threshold=0.1, drift_detected=False, bins=10),
+        "actual_cash_cost_vnd": 0,
+        "tests_passed": True,
+        "known_limitations": (),
+    }
+    manifest = build_release_manifest(**args)
+    assert not verify_release_manifest(manifest, artifacts, junit_xml_path=receipt)
+    with pytest.raises(ValueError, match="JUnit XML receipt"):
+        build_release_manifest(**args, junit_xml_path=receipt)

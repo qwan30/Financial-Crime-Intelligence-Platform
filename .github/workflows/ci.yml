@@ -48,7 +48,8 @@ jobs:
           version: "latest"
           enable-cache: true
 
-      - name: Fetch and verify the pinned AMLSim sample
+      - &fetch-amlsim
+        name: Fetch and verify the pinned AMLSim sample
         run: |
           manifest=data/manifests/amlsim-20k-fanin200.json
           revision=$(jq -er .source_commit "$manifest")
@@ -99,12 +100,14 @@ jobs:
           version: "latest"
           enable-cache: true
 
-      - name: Run PostgreSQL Canvas Integration Suite
+      - *fetch-amlsim
+
+      - name: Run PostgreSQL integration suite
         env:
           TEST_DATABASE_URL: postgresql+psycopg://fincrime:fincrime_ci@127.0.0.1:5432/fincrime
         run: |
           uv sync --locked --no-build --no-install-project
-          uv run --no-sync --no-build pytest tests/api/test_canvas_api.py tests/cases/test_postgres_canvas.py -q --tb=short --junitxml=pytest-postgres-report.xml
+          uv run --no-sync --no-build pytest tests/api/test_canvas_api.py tests/cases/test_postgres_canvas.py tests/api/test_auth_review.py tests/cases/test_source_alert.py tests/api/test_queue_queries.py tests/api/test_investigation.py tests/api/test_pilot_http.py -q --tb=short --junitxml=pytest-postgres-report.xml
           uv run --no-sync python -c "import xml.etree.ElementTree as ET; from pathlib import Path; from fincrime.release.manifest import verify_junit_xml_receipt; p = Path('pytest-postgres-report.xml'); assert verify_junit_xml_receipt(p); root = ET.fromstring(p.read_text(encoding='utf-8')); skipped = sum(int(s.attrib.get('skipped', '0')) for s in ([root] if root.tag == 'testsuite' else root.findall('testsuite'))); assert skipped == 0, f'Expected 0 skipped postgres tests, got {skipped}'"
 
   build-gate:

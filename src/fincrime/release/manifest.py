@@ -63,7 +63,7 @@ def get_repo_git_sha() -> str:
     return out
 
 
-def verify_junit_xml_receipt(xml_path: Path) -> bool:
+def verify_junit_xml_receipt(xml_path: Path, *, allow_skips: bool = True) -> bool:
     """Safely parse a JUnit XML receipt, rejecting DTD/entity declarations, and verify passing tests."""
     if not xml_path.exists() or not xml_path.is_file():
         return False
@@ -91,46 +91,35 @@ def verify_junit_xml_receipt(xml_path: Path) -> bool:
     except ET.ParseError:
         return False
 
-    if root.tag == "testsuite":
-        suites = [root]
-    elif root.tag == "testsuites":
-        suites = list(root.findall("testsuite"))
-        if not suites:
-            if "tests" not in root.attrib:
-                return False
-            suites = [root]
-        else:
-            if "failures" in root.attrib and int(root.attrib["failures"]) != 0:
-                return False
-            if "errors" in root.attrib and int(root.attrib["errors"]) != 0:
-                return False
-            if "tests" in root.attrib and int(root.attrib["tests"]) <= 0:
-                return False
-    else:
+    if root.tag not in {"testsuite", "testsuites"}:
+        return False
+    if root.find(".//failure") is not None or root.find(".//error") is not None:
         return False
 
-    total_tests = 0
-    total_failures = 0
-    total_errors = 0
-
+    suites = root.findall("testsuite") if root.tag == "testsuites" else []
+    if len(root.findall(".//testsuite")) != len(suites) or root.find(".//testsuites") is not None:
+        return False
+    total_tests = total_skipped = 0
     try:
-        for suite in suites:
-            if "tests" not in suite.attrib:
-                return False
+        for suite in suites or [root]:
             tests = int(suite.attrib["tests"])
-            failures = int(suite.attrib.get("failures", "0"))
-            errors = int(suite.attrib.get("errors", "0"))
-            if tests < 0 or failures < 0 or errors < 0:
+            skipped_nodes = len(suite.findall(".//skipped"))
+            skipped = int(suite.attrib.get("skipped", str(skipped_nodes)))
+            if not skipped_nodes <= skipped <= tests:
                 return False
-            if suite.find(".//failure") is not None or suite.find(".//error") is not None:
+            if any(int(suite.attrib.get(name, "0")) != 0 for name in ("failures", "errors")):
                 return False
             total_tests += tests
-            total_failures += failures
-            total_errors += errors
-    except ValueError:
+            total_skipped += skipped
+        totals = {"tests": total_tests, "skipped": total_skipped, "failures": 0, "errors": 0}
+        if any(
+            int(root.attrib[key]) != value for key, value in totals.items() if key in root.attrib
+        ):
+            return False
+    except (KeyError, ValueError):
         return False
 
-    return total_tests > 0 and total_failures == 0 and total_errors == 0
+    return total_tests > total_skipped and (allow_skips or total_skipped == 0)
 
 
 class ReleaseManifest(BaseModel):
@@ -207,7 +196,9 @@ def build_release_manifest(
     junit_xml_path: Path | None = None,
 ) -> ReleaseManifest:
     """Build a validated ReleaseManifest enforcing exact inventory matching and SHA hashing."""
-    if junit_xml_path is not None and not verify_junit_xml_receipt(junit_xml_path):
+    if junit_xml_path is not None and not verify_junit_xml_receipt(
+        junit_xml_path, allow_skips=False
+    ):
         raise ValueError(f"Invalid or failing JUnit XML receipt at '{junit_xml_path}'")
 
     final_sha = sha_resolver().lower()
@@ -251,7 +242,9 @@ def verify_release_manifest(
 ) -> bool:
     """Verify that a ReleaseManifest matches disk artifacts, repository git SHA, tests, and drift bounds."""
     try:
-        if junit_xml_path is not None and not verify_junit_xml_receipt(junit_xml_path):
+        if junit_xml_path is not None and not verify_junit_xml_receipt(
+            junit_xml_path, allow_skips=False
+        ):
             return False
 
         target_sha = sha_resolver().lower()

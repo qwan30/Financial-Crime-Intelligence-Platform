@@ -1,0 +1,11 @@
+{
+  "observed_at_utc":"2026-12-28T03:22:20Z",
+  "surface":"http://127.0.0.1:8025/queue-check",
+  "fixture":"legacy synthetic seed-alert-cases --top-k 5",
+  "direct_same_origin":true,
+  "status":200,
+  "total":5,
+  "case_ids":["alert:amlsim-20k-fanin200:9988","alert:amlsim-20k-fanin200:9985","alert:amlsim-20k-fanin200:9993","alert:amlsim-20k-fanin200:9999","alert:amlsim-20k-fanin200:9986"],
+  "verdict":"PASS",
+  "screenshot":{"captured_in_CUA":false,"local_path":null}
+}

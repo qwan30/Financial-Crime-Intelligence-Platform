@@ -1,0 +1,13 @@
+{
+  "name": "fcip-workbench-ui-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:react": "playwright test --config=react.config.ts"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.52.0"
+  }
+}

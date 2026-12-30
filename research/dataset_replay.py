@@ -505,6 +505,7 @@ def audit_replay(config: dict[str, object], source_artifacts: dict[str, Path]) -
         verification_passed = bool(
             total_prefixes_passed == total_prefixes_tested
             and all_probes_passed
+            and not any_timeout
             and not any_crash
             and total_mismatches == 0
         )

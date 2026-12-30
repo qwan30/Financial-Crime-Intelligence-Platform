@@ -242,7 +242,7 @@ def test_replay_probes_catch_duplicates_and_out_of_order(tmp_path: Path) -> None
     res = audit_replay(
         {"stream_prefix_rows": [2], "stream_timeout_seconds": 10}, {"src-test": src_dir}
     )
-    assert res["verification_passed"] is True
+    assert res["verification_passed"] is True, res["sources"]
     prefix_res = res["sources"]["src-test"]["prefixes"][0]
     assert prefix_res["parity_matched"] is True
     assert prefix_res["probes"]["passed"] is True
@@ -280,3 +280,30 @@ def test_baseline_training_pipeline_contract(tmp_path: Path) -> None:
     assert (out_dir / "training_state.json").is_file()
     assert (out_dir / "lightgbm_model.pkl").is_file()
     assert (out_dir / "logistic_model.pkl").is_file()
+    assert not report["comparison"]["lightgbm_improves_precision"]
+    delta = report["comparison"]["lightgbm_vs_logistic_delta_p_at_k"]
+    assert f"precision@5 is {delta:+.6f}" in report["promotion_recommendation"]
+
+
+def test_partial_replay_timeout_does_not_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    from unittest.mock import Mock
+
+    from research.dataset_replay import audit_replay
+
+    (tmp_path / "public-transactions.parquet").touch()
+    completed = Mock(returncode=0)
+    completed.communicate.return_value = (
+        json.dumps({"status": "COMPLETED", "parity_matched": True, "probes": {"passed": True}}),
+        "",
+    )
+    timed_out = Mock()
+    timed_out.communicate.side_effect = [subprocess.TimeoutExpired("worker", 1), ("", "")]
+    monkeypatch.setattr(subprocess, "Popen", Mock(side_effect=[completed, timed_out]))
+    report = audit_replay({"stream_prefix_rows": [1, 2, 3]}, {"source": tmp_path})
+    assert report["summary"]["prefixes_timed_out"] == 1
+    assert report["summary"]["prefixes_skipped"] == 1
+    assert report["verification_passed"] is False
+    assert report["status"] == "FAILED"

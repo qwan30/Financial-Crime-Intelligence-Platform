@@ -75,6 +75,16 @@ class GuardedDeepSeekProvider:
             if owns_client:
                 client.close()
 
+        if not isinstance(resp_data, dict):
+            self._budget_controller.reconcile(
+                token,
+                actual_input=token.reserved_input,
+                actual_output=token.reserved_output,
+            )
+            raise AIInvalidOutputError(
+                "AI provider returned invalid structured output: response must be an object"
+            )
+
         usage = resp_data.get("usage")
         if isinstance(usage, dict):
             raw_in = usage.get("prompt_tokens")
@@ -95,7 +105,12 @@ class GuardedDeepSeekProvider:
             choices = resp_data.get("choices", [])
             if not choices or not isinstance(choices, list):
                 raise KeyError("No choices returned from LLM provider")
-            message_content = choices[0].get("message", {}).get("content", "")
+            if not isinstance(choices[0], dict):
+                raise TypeError("Choice must be an object")
+            message = choices[0].get("message", {})
+            if not isinstance(message, dict):
+                raise TypeError("Message must be an object")
+            message_content = message.get("content", "")
             if not message_content:
                 raise ValueError("Empty message content in choices")
             return RawHypothesisOutput.model_validate_json(message_content)

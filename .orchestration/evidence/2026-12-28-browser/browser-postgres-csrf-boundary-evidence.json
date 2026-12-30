@@ -1,0 +1,12 @@
+{
+  "observed_at_utc": "2026-12-28T07:03:43Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8037/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54340",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "checks": {"cookie_only":401,"no_auth":401,"bearer":200,"options":405,"set_cookie":"none","access_control_allow_origin":"none"},
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-csrf-boundary.png",
+  "verdict": "VERIFIED bearer-only browser boundary for the exercised API",
+  "interpretation": "No cookie session was accepted, and a fake cookie could not authenticate a request. This supports the chosen bearer-only CSRF boundary but is not a proof of every CSRF property for future auth modes.",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","No cookie-based auth mode was configured or tested."]
+}

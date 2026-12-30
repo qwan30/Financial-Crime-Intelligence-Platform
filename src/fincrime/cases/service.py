@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Protocol
 
 from fincrime.cases.models import (
+    AdjudicationStatus,
     AnalystFeedbackEvent,
     CaseSnapshot,
 )
@@ -19,6 +22,47 @@ class FeedbackConflict(Exception):
     pass
 
 
+class SelfReviewError(Exception):
+    pass
+
+
+def prepare_feedback(
+    event: AnalystFeedbackEvent,
+    case: CaseSnapshot,
+    existing: AnalystFeedbackEvent | None,
+    history: Iterable[AnalystFeedbackEvent],
+    *,
+    require_review: bool,
+    server_timestamp: bool,
+) -> AnalystFeedbackEvent:
+    if event.snapshot_hash != case.snapshot_hash:
+        raise FeedbackConflict("The case snapshot changed before feedback was saved.")
+    if existing is not None:
+        if server_timestamp:
+            event = event.model_copy(update={"created_at": existing.created_at})
+        if canonical_json_bytes(existing.model_dump()) != canonical_json_bytes(event.model_dump()):
+            raise FeedbackConflict(
+                f"Feedback event '{event.event_id}' already exists with differing canonical bytes."
+            )
+        return existing
+    if server_timestamp:
+        event = event.model_copy(update={"created_at": datetime.now(UTC)})
+    if require_review and event.adjudication_status != AdjudicationStatus.PENDING:
+        current = [item for item in history if item.snapshot_hash == case.snapshot_hash]
+        latest = min(
+            current, key=lambda item: (-item.created_at.timestamp(), item.event_id), default=None
+        )
+        if latest is None or latest.adjudication_status != AdjudicationStatus.PENDING:
+            raise FeedbackConflict("A pending decision on this snapshot is required.")
+        if latest.analyst_id == event.analyst_id:
+            raise SelfReviewError("An analyst cannot review their own decision.")
+        if latest.disposition != event.disposition:
+            raise FeedbackConflict("The disposition must match the pending decision.")
+        if event.created_at <= latest.created_at:
+            raise FeedbackConflict("The review must follow the pending decision.")
+    return event
+
+
 class CaseNotFound(Exception):
     pass
 
@@ -26,7 +70,13 @@ class CaseNotFound(Exception):
 class CaseRepository(Protocol):
     def create(self, case: CaseSnapshot) -> CaseSnapshot: ...
     def get(self, case_id: str) -> CaseSnapshot: ...
-    def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent: ...
+    def append_feedback(
+        self,
+        event: AnalystFeedbackEvent,
+        *,
+        require_review: bool = False,
+        server_timestamp: bool = False,
+    ) -> AnalystFeedbackEvent: ...
     def list_cases(
         self, *, limit: int = 100, offset: int = 0
     ) -> tuple[list[CaseSnapshot], int]: ...
@@ -38,7 +88,6 @@ class InMemoryCaseRepository:
         self._cases: dict[str, CaseSnapshot] = {}
         self._case_bytes: dict[str, bytes] = {}
         self._feedback: dict[str, AnalystFeedbackEvent] = {}
-        self._feedback_bytes: dict[str, bytes] = {}
         self._lock = threading.Lock()
 
     def create(self, case: CaseSnapshot) -> CaseSnapshot:
@@ -60,20 +109,26 @@ class InMemoryCaseRepository:
                 raise CaseNotFound(f"Case '{case_id}' not found.")
             return self._cases[case_id]
 
-    def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
-        event_bytes = canonical_json_bytes(event.model_dump(mode="python", by_alias=False))
+    def append_feedback(
+        self,
+        event: AnalystFeedbackEvent,
+        *,
+        require_review: bool = False,
+        server_timestamp: bool = False,
+    ) -> AnalystFeedbackEvent:
         with self._lock:
             if event.case_id not in self._cases:
                 raise CaseNotFound(f"Case '{event.case_id}' not found.")
-            if event.event_id in self._feedback:
-                if self._feedback_bytes[event.event_id] == event_bytes:
-                    return self._feedback[event.event_id]
-                raise FeedbackConflict(
-                    f"Feedback event '{event.event_id}' already exists with differing canonical bytes."
-                )
-            self._feedback[event.event_id] = event
-            self._feedback_bytes[event.event_id] = event_bytes
-            return event
+            saved = prepare_feedback(
+                event,
+                self._cases[event.case_id],
+                self._feedback.get(event.event_id),
+                (item for item in self._feedback.values() if item.case_id == event.case_id),
+                require_review=require_review,
+                server_timestamp=server_timestamp,
+            )
+            self._feedback[event.event_id] = saved
+            return saved
 
     def list_cases(self, *, limit: int = 100, offset: int = 0) -> tuple[list[CaseSnapshot], int]:
         if limit < 1:
@@ -117,8 +172,16 @@ class CaseService:
     def get(self, case_id: str) -> CaseSnapshot:
         return self._repo.get(case_id)
 
-    def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
-        return self._repo.append_feedback(event)
+    def append_feedback(
+        self,
+        event: AnalystFeedbackEvent,
+        *,
+        require_review: bool = False,
+        server_timestamp: bool = False,
+    ) -> AnalystFeedbackEvent:
+        return self._repo.append_feedback(
+            event, require_review=require_review, server_timestamp=server_timestamp
+        )
 
     def list_cases(self, *, limit: int = 100, offset: int = 0) -> tuple[list[CaseSnapshot], int]:
         return self._repo.list_cases(limit=limit, offset=offset)

@@ -1,0 +1,99 @@
+{
+  "junit": {
+    "tests": "671",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "time": "112.427"
+  },
+  "junit_sha256": "078efb7192d0c7faef5d0c85a949686b480f3e27076f40e6389a0be74b16bf53",
+  "backend": "PostgreSQL 17.12 and SQLite, local, AI off",
+  "research_manifest": {
+    "status": "RESEARCH_RELEASE",
+    "git_sha": "b633a6154619c550b73383bc9b449f58823f72a1",
+    "artifact_hashes": [
+      [
+        "dataset",
+        "e2479ab7a1ecfcd369a7738c855364825561bf9d888d2ad53174e0ed10fd1f1b"
+      ],
+      [
+        "feature_config",
+        "af2e1e2148aa19477ae3009a2374ff326e46823c248e7590481570b96620adac"
+      ],
+      [
+        "model_weights",
+        "1e79305435827e5e02f71dd6ddd76b53635d4ef4d7862d1aa6bd47551ac39ecd"
+      ],
+      [
+        "split",
+        "8a493aac205eed02558194c9c286328d43c754556760e342fadd3d063bf87cc6"
+      ],
+      [
+        "trace_report",
+        "9023bbad0a2808d50f2c1a36c917466daf1bb3071cf7362b0b34dc9e193c0634"
+      ]
+    ],
+    "psi_drift_result": {
+      "psi": 0.010245764253490401,
+      "threshold": 0.1,
+      "drift_detected": false,
+      "bins": 10
+    },
+    "actual_cash_cost_vnd": 0,
+    "tests_passed": true,
+    "known_limitations": [
+      "Local working tree, AMLSim split 42, F7 uncalibrated scores, no deployment"
+    ]
+  },
+  "measurements": {
+    "trace": {
+      "case_id": "source:demo:fan-in-07:v1",
+      "previous_case_id": null,
+      "snapshot_hash": "ee3fabf3b007035c2d259edd83a69153f4b49186e317644142878d8e5d7a5cf4",
+      "edge_count": 3,
+      "excluded_late": 1,
+      "trace_status": "EXHAUSTED_WITHIN_LIMITS",
+      "stop_reasons": []
+    },
+    "exhaustive": {
+      "cases": 1350,
+      "allocations": 6756,
+      "coverage": 1.0,
+      "errors": 0,
+      "refused": 410,
+      "refusal_rate": 0.3037037037037037,
+      "mean_width_vnd": 2.25531914893617
+    }
+  },
+  "files_sha256": {
+    "apps/case_api/__init__.py": "6c515513d8d129cccdcb81e199e816a02e8a38bfcdade8fe6a0dfb0c0203cda0",
+    "apps/case_api/auth.py": "39fc727bcf1b1ace16ba6024af5c11e57314411a1bc23985cbd3ca6a8f0e526d",
+    "apps/case_api/main.py": "56e182c7fce66ee8bfb4727579dbdc9899b23b395524ff61cf12a6886e77a0ca",
+    "apps/case_api/mappers.py": "e08858d70be5373e3a903314a9b030a3b483bce52120e656b9d02bf45e202e75",
+    "apps/case_api/sar.py": "eee5f55acae1ce843715046c4ef56e8f5bed06feae38a5f1beb54f78f52395f7",
+    "artifacts/pilot-acceptance/dist/.gitignore": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1",
+    "artifacts/pilot-acceptance/dist/financial_crime_intelligence_platform-0.1.0-py3-none-any.whl": "a5a4b0362733a6a1a23c2e080af156609b0f172046a3d33fe36efdcfa28fc199",
+    "artifacts/pilot-acceptance/dist/financial_crime_intelligence_platform-0.1.0.tar.gz": "56c42d3f228e136130258b2e6d2d410978e3f7d00d24d77be83500cce473878c",
+    "configs/pilot-alert.json": "dbf8fc344a074cf4eee7179f47504b3093b5dda4a5cc928c5e844fa35776d7f4",
+    "reports/ranking-results.csv": "7778c988a0b6652a47e39eebcee2f96a3bc55576e8f9af88fafc5cac8f30feb3",
+    "research/attribution_eval.py": "ee12dd7a22a30b5c10978e06d5b0749531348780ce32bf68e4003240873516c4",
+    "research/ledger_truth.py": "36a2a09b85afe2cb76a0e6847481294e93cbfc4d37bfb198a2edd515abe6ef20",
+    "src/fincrime/cases/__init__.py": "d3a2bcf49b09d025d6db5790ebc67a7d5c8c0f0c8638c03b197e30ea0a34b0ea",
+    "src/fincrime/cases/alert_bridge.py": "b9951ffc44f636bbf71d3acff8cff0e732a950c3f9ee583057645f67e1ce8689",
+    "src/fincrime/cases/attribution.py": "aaecca1675c4b51351fe7910bfc6e514af67e7e9e7f6c516c5e6ae03085ffe50",
+    "src/fincrime/cases/canvas.py": "144f7cb23170beb46ace59da96aab41fb83c9e2d51230b7c4f2abef580ac5002",
+    "src/fincrime/cases/investigation.py": "dcaa8ae88cedd37ce863562b7873abfc497d1db5305280cc24298d327185fcc6",
+    "src/fincrime/cases/ledger.py": "1546e7aef335ffa2b35ef569e531bbad22a5ccf806b4081c094512154e25aba2",
+    "src/fincrime/cases/models.py": "cd6db67e3fe9033509d7ddcfd86b8dde6f26717260198585c0f2b4c6e5a659db",
+    "src/fincrime/cases/pinning.py": "376fcc3d13c6745f425469517bc2f1e5e9d6231616d93318da6a0f89450e45fb",
+    "src/fincrime/cases/service.py": "9356ae42ba8f6dcafec1273667b13945168f9cbca0386aa7be494eb1009a3739",
+    "src/fincrime/cases/source_alert.py": "41e4fae0168f49f903124a7f5c2b0705d7ae6b13d8879cea6990814c649bf5b0",
+    "src/fincrime/storage/postgres.py": "f1d8f4eadb49d1d9bf9ab3463dce0523ce5d1a45f0f8877b894fc229f7605f32",
+    "src/fincrime/storage/queue.py": "b40a383cce917a9a071cb5b7103f772b43967adf7fcca55bac951e23a100c4e3",
+    "tests/api/test_investigation.py": "bdca5d73b25dcb4e6a79ca356214fcb5985886715506b89875e183f7f9db504d",
+    "tests/api/test_pilot_http.py": "d34f8112c97696682ef91952308f2bd9be1ec10f4e3c9a48f2fe51568ad77457",
+    "tests/cases/test_attribution.py": "ff0a90887d735b6559a65ccb701646ff87ba7a84f335349502fdeaf5ebc9fa68",
+    "tests/cases/test_ledger.py": "7172c7242aa6239d26fe5689375e49b5a9b0c0cc5996cc714c05c43c615e6f01",
+    "tests/research/test_ranking_eval.py": "d6ae95fdce846a5152fb5f86f44b7f9850d7d14fc3fcf5db3eb7b17b0c120251"
+  }
+}

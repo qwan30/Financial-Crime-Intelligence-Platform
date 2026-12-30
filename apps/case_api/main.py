@@ -4,16 +4,18 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http import HTTPStatus
+from pathlib import Path
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.routing import Match
 
@@ -61,6 +63,7 @@ from apps.case_api.mappers import (
     WorkbenchData,
     WorkbenchEnvelope,
     error_response,
+    flow_totals,
     format_utc_timestamp,
     to_camel,
     to_case_response,
@@ -79,12 +82,30 @@ from fincrime.agent.tools import (
     TraceEdge,
     TraceNode,
 )
-from fincrime.cases.models import AnalystFeedbackEvent, CaseSnapshot
+from fincrime.cases.canvas import SnapshotConflict
+from fincrime.cases.investigation import (
+    PILOT_CASE,
+    Discovery,
+    InvestigationResult,
+    Selection,
+    contains_investigation,
+    discover,
+    investigate,
+    verify_pilot,
+)
+from fincrime.cases.ledger import Identifier
+from fincrime.cases.models import (
+    AdjudicationStatus,
+    AnalystFeedbackEvent,
+    CaseSnapshot,
+    Disposition,
+)
 from fincrime.cases.service import (
     CaseConflict,
     CaseNotFound,
     CaseService,
     FeedbackConflict,
+    SelfReviewError,
 )
 from fincrime.evidence.models import compute_sha256_hex
 from fincrime.evidence.store import EvidenceNotFound, EvidenceStore
@@ -93,6 +114,7 @@ from fincrime.monitoring.metrics import (
     API_REQUESTS_TOTAL,
     render_prometheus_metrics,
 )
+from fincrime.storage.queue import QueueEntry, queue_page
 
 __all__ = [
     "BaseDTO",
@@ -186,61 +208,47 @@ def _resolve_route_template(request: Request) -> str:
     return "UNMATCHED"
 
 
-def _compute_case_graph_metrics(
-    cs: CaseSnapshot,
-    graph_repo: GraphRepository,
-) -> tuple[float | None, float]:
-    edges: tuple[TraceEdge, ...] = ()
-    if cs.trace_edge_ids:
-        try:
-            edges = graph_repo.get_edges(cs.trace_edge_ids)
-        except ReferentialIntegrityError:
-            hydrated: list[TraceEdge] = []
-            for eid in cs.trace_edge_ids:
-                try:
-                    hydrated.extend(graph_repo.get_edges((eid,)))
-                except ReferentialIntegrityError:
-                    continue
-            edges = tuple(hydrated)
-
-    total_flow_amount = float(sum(e.flow_amount for e in edges))
-
-    candidate_node_ids: set[str] = {cs.seed_entity}
-    for edge in edges:
-        candidate_node_ids.add(edge.source)
-        candidate_node_ids.add(edge.target)
-
-    risk_scores: list[float] = []
-    for nid in candidate_node_ids:
-        try:
-            node = graph_repo.get_node(nid)
-        except ReferentialIntegrityError:
+def _memory_queue(
+    service: CaseService,
+    graph: GraphRepository,
+    q: str | None,
+    disposition: str | None,
+    offset: int,
+    limit: int,
+) -> tuple[list[QueueEntry], int]:
+    cases, total = service.list_cases(limit=200)
+    if total > len(cases):
+        cases, _ = service.list_cases(limit=total)
+    entries = []
+    seeds = graph.get_nodes({cs.seed_entity for cs in cases})
+    for cs in cases:
+        if q and q not in cs.case_id.lower() and q not in cs.seed_entity.lower():
             continue
-        if node.risk_score is not None:
-            risk_scores.append(node.risk_score)
-
-    max_risk_score = max(risk_scores) if risk_scores else None
-    return max_risk_score, total_flow_amount
-
-
-def _load_pin_counts(engine: Any, case_ids: Sequence[str]) -> dict[str, int]:
-    if engine is None or not case_ids:
-        return {}
-    from sqlalchemy import func, select
-
-    from fincrime.storage.postgres import case_evidence
-
-    stmt = (
-        select(case_evidence.c.case_id, func.count())
-        .where(
-            case_evidence.c.case_id.in_(case_ids),
-            case_evidence.c.is_pinned.is_(True),
+        events = [
+            e for e in service.list_feedback(cs.case_id) if e.snapshot_hash == cs.snapshot_hash
+        ]
+        latest = events[0] if events else None
+        if disposition and disposition != (latest.disposition.value if latest else "UNREVIEWED"):
+            continue
+        seed = seeds.get(cs.seed_entity)
+        edges: list[TraceEdge] = []
+        for eid in cs.trace_edge_ids:
+            try:
+                edges.extend(graph.get_edges((eid,)))
+            except ReferentialIntegrityError:
+                continue
+        entries.append(
+            QueueEntry(cs, seed.risk_score if seed else None, len(events), latest, tuple(edges))
         )
-        .group_by(case_evidence.c.case_id)
+    entries.sort(
+        key=lambda e: (
+            -e.case.created_at.timestamp(),
+            -(e.seed_risk if e.seed_risk is not None else -1),
+            e.case.seed_entity,
+            e.case.case_id,
+        )
     )
-    with engine.connect() as conn:
-        rows = conn.execute(stmt).all()
-    return {str(row[0]): int(row[1]) for row in rows}
+    return entries[offset : offset + limit], len(entries)
 
 
 def _resolve_cached_or_fallback_hypothesis(
@@ -300,7 +308,25 @@ def require_case_auth(
         cfg: AuthConfig = request.app.state.auth_config
     else:
         cfg = AuthConfig.from_sources()
-    return cfg.authenticate(authorization)
+    principal = cfg.authenticate(authorization)
+    users = request.app.state.pilot_users
+    route = request.scope["route"].path
+    if users:
+        if (
+            not principal.required
+            or principal.analyst_id not in users
+            or request.path_params.get("case_id", PILOT_CASE) != PILOT_CASE
+            or (route == "/cases" and request.method == "POST")
+            or route.endswith("/hypothesis")
+        ):
+            raise CaseApiAuthError(403, "FORBIDDEN", "Outside assigned pilot scope")
+    elif route.endswith(("/discovery", "/investigation")):
+        raise CaseApiAuthError(403, "FORBIDDEN", "Pilot access required")
+    elif (route == "/cases" or request.path_params.get("case_id") == PILOT_CASE) and (
+        request.app.state.engine is not None and contains_investigation(request.app.state.engine)
+    ):
+        raise CaseApiAuthError(403, "FORBIDDEN", "Protected pilot storage")
+    return principal
 
 
 CaseServiceDep = Annotated[CaseService, Depends(get_case_service)]
@@ -334,6 +360,14 @@ def create_app(
         mode=auth_mode,
     )
     auth_explicit = any(v is not None for v in (auth_token, auth_tokens, auth_mode))
+    pilot_users = frozenset(
+        x.strip() for x in os.getenv("CASE_API_PILOT_USERS", "").split(",") if x.strip()
+    )
+    if pilot_users and (
+        initial_auth_config.mode != "required"
+        or pilot_users.difference(b.analyst_id for b in initial_auth_config.bindings)
+    ):
+        raise ValueError("Pilot users require identity-bound tokens and required authentication")
     rate_limiter = SlidingWindowRateLimiter(rpm=hypothesis_rpm)
 
     @asynccontextmanager
@@ -355,6 +389,8 @@ def create_app(
             try:
                 engine = create_storage_engine(resolved_db_url)
                 ensure_storage_schema(engine)
+                if not pilot_users and contains_investigation(engine):
+                    raise RuntimeError("Protected pilot storage requires CASE_API_PILOT_USERS")
             except Exception as exc:
                 if engine is not None:
                     engine.dispose()
@@ -372,10 +408,14 @@ def create_app(
             app.state.graph_repo = pg_graph_repo
             app.state.pinning_available = True
         else:
+            if pilot_users:
+                raise RuntimeError("A dedicated pilot database is required")
             app.state.engine = None
             app.state.pinning_available = False
 
-        if deepseek_provider is not None:
+        if pilot_users:
+            app.state.deepseek_provider = None
+        elif deepseek_provider is not None:
             app.state.deepseek_provider = deepseek_provider
         else:
             api_key_str = os.getenv("DEEPSEEK_API_KEY")
@@ -424,7 +464,8 @@ def create_app(
     application.state.in_flight_locks = {}
     application.state.global_cache_lock = threading.Lock()
     application.state.auth_config = initial_auth_config
-    application.state.auth_explicit = auth_explicit
+    application.state.auth_explicit = auth_explicit or bool(pilot_users)
+    application.state.pilot_users = pilot_users
     application.state.hypothesis_rate_limiter = rate_limiter
 
     @application.middleware("http")
@@ -437,6 +478,11 @@ def create_app(
         try:
             response = await call_next(request)
             status_code = response.status_code
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("Referrer-Policy", "no-referrer")
+            response.headers.setdefault(
+                "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+            )
             return response
         finally:
             elapsed = max(0.0, time.perf_counter() - start)
@@ -461,6 +507,12 @@ def create_app(
         )
         return error_response(exc.status_code, exc.code, exc.message, headers=headers)
 
+    @application.exception_handler(ReferentialIntegrityError)
+    async def integrity_exception_handler(
+        request: Request, exc: ReferentialIntegrityError
+    ) -> JSONResponse:
+        return error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "TRACE_INTEGRITY_ERROR", str(exc))
+
     @application.exception_handler(RequestValidationError)
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
@@ -468,7 +520,20 @@ def create_app(
         return error_response(
             HTTPStatus.UNPROCESSABLE_ENTITY,
             "VALIDATION_ERROR",
-            str(exc),
+            "Invalid pilot request" if pilot_users else str(exc),
+        )
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        return error_response(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "INTERNAL_SERVER_ERROR",
+            "Internal server error",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+            },
         )
 
     @application.get("/healthz")
@@ -492,56 +557,44 @@ def create_app(
         disposition: str | None = None,
         q: str | None = None,
     ) -> Any:
+        if "organization" in request.query_params:
+            return error_response(422, "VALIDATION_ERROR", "Organization is server-assigned")
         q_norm = q.strip().lower() if q and q.strip() else None
         disp_raw = disposition.strip() if disposition and disposition.strip() else None
         disp_norm = None if disp_raw == "ALL" else disp_raw
 
-        first_batch, total_unfiltered = service.list_cases(limit=200, offset=0)
-        if total_unfiltered > len(first_batch):
-            all_cases, _ = service.list_cases(limit=total_unfiltered, offset=0)
+        if disp_norm and disp_norm != "UNREVIEWED" and disp_norm not in Disposition:
+            return error_response(
+                HTTPStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Unknown disposition"
+            )
+        engine = request.app.state.engine
+        if engine is not None:
+            page, total_matched = queue_page(
+                engine,
+                q_norm,
+                disp_norm,
+                offset,
+                limit,
+                allowed_case=PILOT_CASE if pilot_users else None,
+            )
         else:
-            all_cases = first_batch
-
-        if q_norm is not None:
-            q_matched = [
-                cs
-                for cs in all_cases
-                if q_norm in cs.case_id.lower() or q_norm in cs.seed_entity.lower()
-            ]
-        else:
-            q_matched = all_cases
-
-        fb_by_case: dict[str, list[AnalystFeedbackEvent]] = {}
-        if disp_norm is not None:
-            filtered_cases: list[CaseSnapshot] = []
-            for cs in q_matched:
-                fb_events = service.list_feedback(cs.case_id)
-                fb_by_case[cs.case_id] = fb_events
-                latest_disp = fb_events[0].disposition.value if fb_events else None
-                if disp_norm == "UNREVIEWED":
-                    if latest_disp is None:
-                        filtered_cases.append(cs)
-                elif latest_disp == disp_norm:
-                    filtered_cases.append(cs)
-        else:
-            filtered_cases = q_matched
-
-        total_matched = len(filtered_cases)
-        page_cases = filtered_cases[offset : offset + limit]
-
-        for cs in page_cases:
-            if cs.case_id not in fb_by_case:
-                fb_by_case[cs.case_id] = service.list_feedback(cs.case_id)
-
-        pinning_available = getattr(request.app.state, "pinning_available", False)
-        engine = getattr(request.app.state, "engine", None) if pinning_available else None
-        pin_counts = _load_pin_counts(engine, [cs.case_id for cs in page_cases])
-
+            page, total_matched = _memory_queue(
+                service, graph_repo_dep, q_norm, disp_norm, offset, limit
+            )
+        ids = {n for entry in page for e in entry.edges for n in (e.source, e.target)}
+        nodes = graph_repo_dep.get_nodes(ids)
         items: list[CaseQueueItemResponse] = []
-        for cs in page_cases:
-            max_risk_score, total_flow_amount = _compute_case_graph_metrics(cs, graph_repo_dep)
-            fb_events = fb_by_case[cs.case_id]
-            latest_fb = fb_events[0] if fb_events else None
+        for entry in page:
+            cs, latest_fb = entry.case, entry.latest
+            scores = [
+                nodes[n].risk_score
+                for edge in entry.edges
+                for n in (edge.source, edge.target)
+                if n in nodes
+            ]
+            scores.append(entry.seed_risk)
+            max_risk_score = max((score for score in scores if score is not None), default=None)
+            total_flow_amount, by_currency = flow_totals(entry.edges)
             items.append(
                 CaseQueueItemResponse(
                     case_id=cs.case_id,
@@ -550,10 +603,13 @@ def create_app(
                     snapshot_hash=cs.snapshot_hash,
                     evidence_count=len(cs.evidence_ids),
                     trace_edge_count=len(cs.trace_edge_ids),
+                    seed_risk_score=entry.seed_risk,
+                    missing_edge_count=len(cs.trace_edge_ids) - len(entry.edges),
                     max_risk_score=max_risk_score,
                     total_flow_amount=total_flow_amount,
-                    pin_count=pin_counts.get(cs.case_id, 0),
-                    feedback_count=len(fb_events),
+                    flow_by_currency=by_currency,
+                    pin_count=entry.pin_count,
+                    feedback_count=entry.feedback_count,
                     latest_disposition=latest_fb.disposition.value if latest_fb else None,
                     latest_adjudication_status=(
                         latest_fb.adjudication_status.value if latest_fb else None
@@ -564,6 +620,41 @@ def create_app(
         return SuccessEnvelope[CaseListResult](
             data=CaseListResult(items=items, total=total_matched)
         )
+
+    @cases_router.get("/cases/{case_id}/discovery", response_model=SuccessEnvelope[Discovery])
+    def discovery(case_id: str, request: Request, q: Identifier) -> Any:
+        if list(request.query_params.multi_items()) != [("q", q)]:
+            return error_response(422, "VALIDATION_ERROR", "Only one search term is supported")
+        try:
+            return SuccessEnvelope[Discovery](data=discover(request.app.state.engine, q))
+        except CaseNotFound:
+            return error_response(404, "CASE_NOT_FOUND", "Pilot case unavailable")
+
+    @cases_router.post(
+        "/cases/{case_id}/investigation", response_model=SuccessEnvelope[InvestigationResult]
+    )
+    def save_investigation(
+        case_id: str,
+        request: Request,
+        selection: Selection,
+        principal: AuthPrincipalDep,
+        if_match: Annotated[str | None, Header()] = None,
+    ) -> Any:
+        if not if_match:
+            return error_response(428, "SNAPSHOT_REQUIRED", "If-Match header is required")
+        if not principal.analyst_id:
+            raise CaseApiAuthError(403, "FORBIDDEN", "Analyst identity required")
+        try:
+            result = investigate(
+                request.app.state.engine, selection, principal.analyst_id, if_match.strip('"')
+            )
+            return SuccessEnvelope[InvestigationResult](data=result)
+        except CaseNotFound:
+            return error_response(404, "CASE_NOT_FOUND", "Pilot case unavailable")
+        except SnapshotConflict:
+            return error_response(409, "SNAPSHOT_CONFLICT", "Refresh the investigation snapshot")
+        except ValueError:
+            return error_response(422, "VALIDATION_ERROR", "Invalid selection for this snapshot")
 
     @cases_router.get("/cases/{case_id}", response_model=CaseEnvelope)
     def get_case(
@@ -586,6 +677,10 @@ def create_app(
         service: CaseServiceDep,
         ev_store_dep: EvidenceStoreDep,
     ) -> Any:
+        if req.case_id.startswith("source:"):
+            return error_response(
+                HTTPStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Reserved source alert ID"
+            )
         dt = req.created_at or datetime.now(UTC)
         sorted_ev = tuple(sorted(set(req.evidence_ids)))
         sorted_edges = tuple(sorted(set(req.trace_edge_ids)))
@@ -651,6 +746,17 @@ def create_app(
         principal: AuthPrincipalDep,
     ) -> Any:
         enforce_analyst_match(principal, req.analyst_id)
+        if principal.required and req.adjudication_status != AdjudicationStatus.PENDING:
+            if not principal.reviewer:
+                raise CaseApiAuthError(
+                    status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Reviewer role required"
+                )
+            if req.snapshot_hash is None:
+                return error_response(
+                    status.HTTP_428_PRECONDITION_REQUIRED,
+                    "SNAPSHOT_REQUIRED",
+                    "Review requires snapshotHash",
+                )
         try:
             cs = service.get(case_id)
             if req.snapshot_hash is not None and req.snapshot_hash != cs.snapshot_hash:
@@ -659,7 +765,15 @@ def create_app(
                     "SNAPSHOT_CONFLICT",
                     f"Snapshot hash conflict: expected {cs.snapshot_hash}, got {req.snapshot_hash}",
                 )
-            event_id = req.event_id or f"fb-{case_id}-{req.analyst_id}"
+            event_id = req.event_id or "fb-" + compute_sha256_hex(
+                {
+                    "case": case_id,
+                    "snapshot": cs.snapshot_hash,
+                    "feedback": req.model_dump(
+                        mode="json", exclude={"event_id", "snapshot_hash", "created_at"}
+                    ),
+                }
+            )
             fb_dt = req.created_at or datetime.now(UTC)
             event = AnalystFeedbackEvent(
                 event_id=event_id,
@@ -672,7 +786,11 @@ def create_app(
                 model_version=req.model_version,
                 adjudication_status=req.adjudication_status,
             )
-            service.append_feedback(event)
+            service.append_feedback(
+                event,
+                require_review=principal.required,
+                server_timestamp=principal.required or req.created_at is None,
+            )
             return SuccessEnvelope[dict[str, str]](
                 data={"status": "accepted", "eventId": event.event_id, "caseId": event.case_id}
             )
@@ -682,6 +800,8 @@ def create_app(
                 "CASE_NOT_FOUND",
                 f"Case not found: {case_id}",
             )
+        except SelfReviewError as exc:
+            return error_response(status.HTTP_403_FORBIDDEN, "FORBIDDEN", str(exc))
         except FeedbackConflict as exc:
             return error_response(status.HTTP_409_CONFLICT, "FEEDBACK_CONFLICT", str(exc))
         except (ValueError, ValidationError) as exc:
@@ -704,6 +824,8 @@ def create_app(
                 from fincrime.cases.pinning import PinningService
 
                 pinned_case = PinningService(engine).read(case_id)
+                if pilot_users:
+                    verify_pilot(pinned_case)
                 cs = pinned_case.case
                 ev_items = list(pinned_case.evidence)
                 pins = list(pinned_case.pins)
@@ -982,18 +1104,22 @@ def create_app(
                 from fincrime.cases.pinning import PinningService
 
                 pinned_case = PinningService(request.app.state.engine).read(case_id)
+                if pilot_users:
+                    verify_pilot(pinned_case)
                 cs = pinned_case.case
                 ev_items = list(pinned_case.evidence)
+                verified_edges = pinned_case.edges
                 pins_resp = [to_pinned_evidence_response(p) for p in pinned_case.pins]
             else:
                 cs = service.get(case_id)
                 ev_items = [ev_store_dep.get(eid) for eid in cs.evidence_ids]
+                verified_edges = None
                 pins_resp = []
 
             from fincrime.cases.canvas import CanvasService
 
             canvas_svc = CanvasService(cases=service, graph=graph_repo_dep)
-            trace_res = canvas_svc.initial(case_id, case_snapshot=cs)
+            trace_res = canvas_svc.initial(case_id, case_snapshot=cs, verified_edges=verified_edges)
 
             hyp_resp, hyp_hash = _resolve_cached_or_fallback_hypothesis(request, cs, settings_dep)
 
@@ -1020,6 +1146,13 @@ def create_app(
             )
 
     application.include_router(cases_router)
+    static_dir = Path(__file__).resolve().parent / "static"
+    application.mount("/analyst", StaticFiles(directory=static_dir, html=True), name="analyst")
+
+    @application.get("/", include_in_schema=False, response_class=HTMLResponse)
+    def analyst_home() -> HTMLResponse:
+        return HTMLResponse((static_dir / "index.html").read_text(encoding="utf-8"))
+
     return application
 
 

@@ -1,0 +1,18 @@
+{
+  "dataset": "synthetic-vnd",
+  "organization": "demo",
+  "alert_id": "fan-in-07",
+  "version": 1,
+  "account": "hub",
+  "rule": "FAN_IN",
+  "detected_at": "2026-05-01T10:00:00+07:00",
+  "cutoff": "2026-05-01T10:05:00+07:00",
+  "due_at": "2026-05-02T10:00:00+07:00",
+  "missing_sources": ["KYC", "opening_balance"],
+  "transactions": [
+    {"id":"t1","source":"A","target":"hub","amount_vnd":7000000,"event_time":"2026-05-01T09:00:00+07:00","available_at":"2026-05-01T09:01:00+07:00"},
+    {"id":"t2","source":"B","target":"hub","amount_vnd":3000000,"event_time":"2026-05-01T09:15:00+07:00","available_at":"2026-05-01T09:16:00+07:00"},
+    {"id":"t3","source":"hub","target":"C","amount_vnd":50000000,"event_time":"2026-05-01T09:20:00+07:00","available_at":"2026-05-01T09:21:00+07:00"},
+    {"id":"t4","source":"D","target":"hub","amount_vnd":2000000,"event_time":"2026-05-01T09:30:00+07:00","available_at":"2026-05-01T10:06:00+07:00"}
+  ]
+}

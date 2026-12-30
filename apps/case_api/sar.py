@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING
 from apps.case_api.mappers import (
     HypothesisResponse,
     SarReportResponse,
+    flow_totals,
     format_utc_timestamp,
 )
 from fincrime.agent.tools import TraceNode
+from fincrime.cases.investigation import PREFIX, findings
 from fincrime.cases.models import AnalystFeedbackEvent, CaseSnapshot
 from fincrime.evidence.models import EvidenceItem, EvidencePolarity
 
@@ -61,18 +63,28 @@ def build_sar_report(
         (it for it in evidence_items if it.polarity == EvidencePolarity.MITIGATING),
         key=lambda x: x.evidence_id,
     )
+    investigations = findings(tuple(evidence_items))
     auxiliary = sorted(
         (
             it
             for it in evidence_items
             if it.polarity not in (EvidencePolarity.SUPPORTING, EvidencePolarity.MITIGATING)
+            and not it.evidence_id.startswith(PREFIX)
         ),
         key=lambda x: x.evidence_id,
     )
 
     pin_count = len(pins)
-    total_pinned_amount = float(sum(p.transaction.flow_amount for p in pins))
-    latest_disposition = feedback_events[0].disposition.value if feedback_events else None
+    total_pinned_amount, by_currency = flow_totals(p.transaction for p in pins)
+    flow_label = (
+        ", ".join(_format_amount(amount, unit) for unit, amount in by_currency.items()) or "0"
+    )
+    latest = next(
+        (fb for fb in feedback_events if fb.snapshot_hash == case.snapshot_hash),
+        None,
+    )
+    latest_disposition = latest.disposition.value if latest else None
+    review_status = latest.adjudication_status.value if latest else None
     disposition_label = latest_disposition or "UNREVIEWED"
 
     subject_parts = [f"`{case.seed_entity}`"]
@@ -86,7 +98,7 @@ def build_sar_report(
     subject_line = " ".join(subject_parts)
 
     lines: list[str] = [
-        f"# Regulatory SAR / STR Forensic Dossier: `{case.case_id}`",
+        f"# DRAFT · Human review required · SAR / STR Forensic Dossier: `{case.case_id}`",
         "",
         "## Executive Metadata",
         "",
@@ -98,11 +110,12 @@ def build_sar_report(
         f"| **Dossier Generated (UTC)** | `{gen_iso}` |",
         f"| **Snapshot SHA-256** | `{case.snapshot_hash}` |",
         f"| **Latest Analyst Disposition** | `{disposition_label}` |",
-        f"| **Pinned Suspicious Edges** | `{pin_count}` |",
-        f"| **Total Pinned Flow** | `{_format_amount(total_pinned_amount)}` |",
+        f"| **Review of current snapshot** | `{review_status or 'UNREVIEWED'}` |",
+        f"| **Pinned Edges** | `{pin_count}` |",
+        f"| **Total Pinned Flow** | `{flow_label}` |",
         f"| **Evidence Count (Supporting / Mitigating)** | `{len(supporting)}` / `{len(mitigating)}` |",
         "",
-        "## 1. Pinned Suspicious Transactions",
+        "## 1. Pinned Transactions",
         "",
     ]
 
@@ -142,6 +155,39 @@ def build_sar_report(
         ]
     )
 
+    if investigations:
+        lines.extend(["", "### Conditional attribution at the alerted account"])
+        for item, finding in reversed(investigations):
+            bound = finding.attribution
+            state = "Current" if item == investigations[-1][0] else "Historical"
+            interval = (
+                f"[{bound.lower_vnd:,}, {bound.upper_vnd:,}] VND"
+                if bound.lower_vnd is not None and bound.upper_vnd is not None
+                else "Unknown"
+            )
+            lines.extend(
+                [
+                    f"- {state} revision {finding.revision} · {bound.status} · {interval}",
+                    f"  - {item.evidence_id} · {item.source_reference} · {format_utc_timestamp(item.snapshot_time)} · {item.generation_method_version}",
+                    f"  - Previous snapshot {finding.previous_snapshot} · analyst {finding.analyst}",
+                    (
+                        f"  - {finding.candidate.account_id} → {finding.candidate.entity_id} ({finding.selection.assessment}), "
+                        f"reasons {', '.join(finding.candidate.reasons)}, sources {', '.join(finding.candidate.sources)}, "
+                        f"conflicts {', '.join(finding.candidate.conflicts) or 'none recorded'}. No automatic merge."
+                    ),
+                    (
+                        f"  - Opening funds {finding.balance_vnd if finding.balance_vnd is not None else 'unknown'} VND. "
+                        f"Postings {', '.join(p.id for p in finding.postings)}. Debits in scope {', '.join(b.posting_id for b in bound.branches)}."
+                    ),
+                    f"  - {bound.reason} {'. '.join(bound.assumptions)}.",
+                    f"  - Next evidence · {bound.next_evidence}",
+                    *(
+                        f"  - {p.id} · {p.source} → {p.target} · {p.amount_vnd:,} VND · "
+                        f"{p.status} · available {format_utc_timestamp(p.available_at)}"
+                        for p in finding.postings
+                    ),
+                ]
+            )
     if auxiliary:
         lines.extend(
             [
@@ -203,9 +249,11 @@ def build_sar_report(
         snapshot_hash=case.snapshot_hash,
         pin_count=pin_count,
         total_pinned_amount=total_pinned_amount,
+        pinned_by_currency=by_currency,
         supporting_evidence_count=len(supporting),
         mitigating_evidence_count=len(mitigating),
         latest_disposition=latest_disposition,
+        latest_adjudication_status=review_status,
         hypothesis_status=hypothesis.status,
         hypothesis_summary=hypothesis.summary,
         markdown_report="\n".join(lines),

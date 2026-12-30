@@ -49,7 +49,7 @@ class TraceEdge(BaseModel):
     target: str = Field(min_length=1)
     flow_amount: float = Field(ge=0.0)
     relationship_type: str = Field(min_length=1)
-    identity_confidence: float = Field(ge=0.0, le=1.0)
+    identity_confidence: float | None = Field(ge=0.0, le=1.0)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     timestamp: datetime | None = None
 
@@ -102,6 +102,7 @@ class GraphRepository(Protocol):
     def add_node(self, node: TraceNode) -> None: ...
     def add_edge(self, edge: TraceEdge) -> None: ...
     def get_node(self, node_id: str) -> TraceNode: ...
+    def get_nodes(self, node_ids: set[str]) -> dict[str, TraceNode]: ...
     def get_edges(self, edge_ids: tuple[str, ...]) -> tuple[TraceEdge, ...]: ...
     def get_subgraph_by_edge_ids(
         self,
@@ -196,6 +197,10 @@ class InMemoryGraphRepository:
             if node_id not in self._nodes:
                 raise ReferentialIntegrityError(f"Node not found: {node_id}")
             return self._nodes[node_id]
+
+    def get_nodes(self, node_ids: set[str]) -> dict[str, TraceNode]:
+        with self._lock:
+            return {nid: self._nodes[nid] for nid in node_ids if nid in self._nodes}
 
     def get_edges(self, edge_ids: tuple[str, ...]) -> tuple[TraceEdge, ...]:
         with self._lock:

@@ -1,0 +1,12 @@
+{
+  "observed_at_utc": "2026-12-28T06:58:49Z",
+  "browser": "Playwright Chromium",
+  "surface": "http://127.0.0.1:8035/docs",
+  "backend": "Uvicorn with disposable PostgreSQL 17 on 127.0.0.1:54338",
+  "fixture": "configs/pilot-alert.json synthetic data, AI disabled",
+  "method": "Browser submitted one investigation, replayed the identical selection with the returned snapshot, then submitted a different selection with the old snapshot.",
+  "results": {"first":200,"same_selection_retry":200,"retry_same_result":true,"same_evidence_id":true,"stale_different_selection":409,"stale_error":"SNAPSHOT_CONFLICT"},
+  "screenshot": ".orchestration/evidence/2026-12-28-browser/postgres-retry.png",
+  "verdict": "PASS for observed PostgreSQL browser idempotent retry and stale-selection conflict",
+  "limitations": ["Playwright was used because CUA reports local browser unavailable.","This checks one pilot selection and one stale-selection path."]
+}

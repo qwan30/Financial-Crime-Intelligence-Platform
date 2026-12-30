@@ -40,8 +40,8 @@ from fincrime.storage.postgres import (
     put_graph_node,
 )
 from fincrime.tracing.candidates import generate_candidates
-from fincrime.tracing.models import AccountSeed, TraceRequest, format_iso_datetime
-from fincrime.tracing.snapshots import load_trace_snapshot
+from fincrime.tracing.models import AccountSeed, TraceExport, TraceRequest, format_iso_datetime
+from fincrime.tracing.snapshots import TraceSnapshot, load_trace_snapshot
 
 _SYNTH_BANKS: tuple[str, ...] = (
     "SYNTH-BANK-ALPHA",
@@ -219,6 +219,61 @@ def _make_evidence_item(
     )
 
 
+def build_event_snapshot(
+    eligible_events: Sequence[TransactionEvent], source_id: str, cutoff_utc: datetime
+) -> TraceSnapshot:
+    parent_raw_sha256 = compute_sha256_hex(
+        {
+            "cutoff": format_iso_datetime(cutoff_utc),
+            "transactions": [
+                (
+                    ev.edge_id,
+                    ev.source_id,
+                    ev.target_id,
+                    ev.amount,
+                    format_iso_datetime(ev.event_time),
+                )
+                for ev in eligible_events
+            ],
+            "source_id": source_id,
+        }
+    )
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        parquet_path = tmp_root / "bridge_canonical.parquet"
+        lineage_path = parquet_path.with_suffix(".manifest.json")
+
+        canonical_frame = pl.DataFrame(
+            {
+                "edge_id": pl.Series([ev.edge_id for ev in eligible_events], dtype=pl.String),
+                "source_id": pl.Series([ev.source_id for ev in eligible_events], dtype=pl.String),
+                "target_id": pl.Series([ev.target_id for ev in eligible_events], dtype=pl.String),
+                "amount": pl.Series([float(ev.amount) for ev in eligible_events], dtype=pl.Float64),
+                "event_time": pl.Series(
+                    [ev.event_time.astimezone(UTC) for ev in eligible_events],
+                    dtype=pl.Datetime("us", "UTC"),
+                ),
+            }
+        )
+        lineage = write_public_artifact(
+            frame=canonical_frame,
+            output_path=parquet_path,
+            source_id=source_id,
+            parent_raw_sha256=parent_raw_sha256,
+            adapter_name="AlertBridgeEventAdapter",
+            adapter_version="1.0",
+            conversion_parameters=(("time_basis", "EVENT_TIME"),),
+        )
+        lineage_path.write_text(lineage.model_dump_json(indent=2), encoding="utf-8")
+
+        return load_trace_snapshot(
+            artifact_path=parquet_path,
+            lineage_path=lineage_path,
+            cutoff=cutoff_utc,
+        )
+
+
 def bridge_events_to_cases(
     events: Sequence[TransactionEvent],
     *,
@@ -274,54 +329,8 @@ def bridge_events_to_cases(
         currency: Literal["VND", "USD"] = "VND" if "vnd" in source_id.lower() else "USD"
         relationship_type = "NAPAS_247" if currency == "VND" else "WIRE_TRANSFER"
 
-        parent_raw_sha256 = compute_sha256_hex(
-            {
-                "cutoff": format_iso_datetime(cutoff_utc),
-                "edge_ids": [ev.edge_id for ev in eligible_events],
-                "source_id": source_id,
-            }
-        )
         window_start = min(ev.event_time.astimezone(UTC) for ev in eligible_events)
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tmp_root = Path(tmp_dir)
-            parquet_path = tmp_root / "bridge_canonical.parquet"
-            lineage_path = parquet_path.with_suffix(".manifest.json")
-
-            canonical_frame = pl.DataFrame(
-                {
-                    "edge_id": pl.Series([ev.edge_id for ev in eligible_events], dtype=pl.String),
-                    "source_id": pl.Series(
-                        [ev.source_id for ev in eligible_events], dtype=pl.String
-                    ),
-                    "target_id": pl.Series(
-                        [ev.target_id for ev in eligible_events], dtype=pl.String
-                    ),
-                    "amount": pl.Series(
-                        [float(ev.amount) for ev in eligible_events], dtype=pl.Float64
-                    ),
-                    "event_time": pl.Series(
-                        [ev.event_time.astimezone(UTC) for ev in eligible_events],
-                        dtype=pl.Datetime("us", "UTC"),
-                    ),
-                }
-            )
-            lineage = write_public_artifact(
-                frame=canonical_frame,
-                output_path=parquet_path,
-                source_id=source_id,
-                parent_raw_sha256=parent_raw_sha256,
-                adapter_name="AlertBridgeEventAdapter",
-                adapter_version="1.0",
-                conversion_parameters=(("time_basis", "EVENT_TIME"),),
-            )
-            lineage_path.write_text(lineage.model_dump_json(indent=2), encoding="utf-8")
-
-            trace_snapshot = load_trace_snapshot(
-                artifact_path=parquet_path,
-                lineage_path=lineage_path,
-                cutoff=cutoff_utc,
-            )
+        trace_snapshot = build_event_snapshot(eligible_events, source_id, cutoff_utc)
 
         nodes_to_persist: dict[str, TraceNode] = {}
         edges_to_persist: dict[str, TraceEdge] = {}
@@ -381,7 +390,15 @@ def bridge_events_to_cases(
             excluded_reverse = trace_res.excluded_transition_counts.get(
                 "TEMPORAL_ORDER_VIOLATION", 0
             )
-            counterparty_count = max(len(case_node_ids) - 1, 0)
+            counterparties = set(graph.predecessors(seed_id)) | set(graph.successors(seed_id))
+            counterparties.discard(seed_id)
+            trace_export = TraceExport.create(trace_snapshot.descriptor, trace_req, trace_res)
+            same_time = any(
+                "SAME_TIMESTAMP_ORDER_UNKNOWN" in step.reason_codes
+                for path in trace_res.paths
+                for step in path.steps
+            )
+            time_warning = " SAME_TIMESTAMP_ORDER_UNKNOWN." if same_time else ""
 
             ev_derived = _make_evidence_item(
                 evidence_id=f"ev:{safe_source}:{safe_seed}:derived",
@@ -401,38 +418,41 @@ def bridge_events_to_cases(
                 ),
             )
             ev_trace = _make_evidence_item(
-                evidence_id=f"ev:{safe_source}:{safe_seed}:trace",
+                evidence_id=f"ev:{safe_source}:{safe_seed}:trace:{trace_export.result_sha256}",
                 category=EvidenceCategory.TRACE,
                 source_reference=f"tracelab:{trace_snapshot.descriptor.snapshot_id[:16]}:{seed_id}",
                 polarity=EvidencePolarity.SUPPORTING,
                 snapshot_time=cutoff_utc,
-                generation_method_version="tracelab-breadth-temporal-1",
+                generation_method_version=f"tracelab-{trace_export.algorithm_version}",
                 confidence=0.95,
                 payload_summary=(
-                    f"TraceLab causal trace for account {seed_id}: "
+                    f"TraceLab temporal candidates for account {seed_id}: "
+                    f"status={trace_res.status}, "
+                    f"stop_reasons={','.join(trace_res.stop_reasons) or 'NONE'}, "
                     f"admitted_edges={len(trace_res.edge_ids)}, "
-                    f"causal_paths={len(trace_res.paths)}, "
+                    f"candidate_prefixes={len(trace_res.paths)}, "
                     f"excluded_reverse_time={excluded_reverse}, "
-                    f"total_flow={case_flow_total:.2f} {currency}."
+                    f"total_flow={case_flow_total:.2f} {currency}.{time_warning} "
+                    "These candidates are not proof of funds attribution."
                 ),
             )
-            ev_mitigating = _make_evidence_item(
-                evidence_id=f"ev:{safe_source}:{safe_seed}:mitigating",
+            ev_context = _make_evidence_item(
+                evidence_id=f"ev:{safe_source}:{safe_seed}:context",
                 category=EvidenceCategory.OBSERVED,
                 source_reference=f"context:{source_id}:{seed_id}",
-                polarity=EvidencePolarity.MITIGATING,
+                polarity=EvidencePolarity.UNKNOWN,
                 snapshot_time=cutoff_utc,
-                generation_method_version="alert-bridge-context-v1",
-                confidence=0.80,
+                generation_method_version="alert-bridge-context-v2",
+                confidence=None,
                 payload_summary=(
                     f"Counterparty and temporal boundary context for account {seed_id} "
-                    f"({counterparty_count} counterparties observed up to {cutoff_iso}): "
+                    f"({len(counterparties)} direct counterparties in the input up to {cutoff_iso}): "
                     f"synthetic dataset ({source_id}) with unverified KYC status; "
                     "temporal candidate flow requires human corroboration before SAR filing."
                 ),
             )
 
-            case_ev_items = (ev_derived, ev_trace, ev_mitigating)
+            case_ev_items = (ev_derived, ev_trace, ev_context)
             evidence_to_persist.extend(case_ev_items)
 
             case_id = f"alert:{safe_source}:{safe_seed}"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Dialect, Engine, make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
 
@@ -41,7 +43,7 @@ from fincrime.agent.tools import (
     bounded_trace,
 )
 from fincrime.cases.models import AnalystFeedbackEvent, CaseSnapshot
-from fincrime.cases.service import CaseConflict, CaseNotFound, FeedbackConflict
+from fincrime.cases.service import CaseConflict, CaseNotFound, FeedbackConflict, prepare_feedback
 from fincrime.evidence.models import (
     EvidenceItem,
     canonical_json_bytes,
@@ -241,6 +243,24 @@ def put_graph_node(conn: Connection, node: TraceNode) -> TraceNode:
     return node
 
 
+def read_graph_edges(conn: Connection, edge_ids: Sequence[str]) -> dict[str, TraceEdge]:
+    edges: dict[str, TraceEdge] = {}
+    for chunk in batched(edge_ids, 900):
+        for row in conn.execute(select(graph_edges).where(graph_edges.c.edge_id.in_(chunk))):
+            try:
+                edge = validate_jsonb_payload(TraceEdge, row.payload)
+            except ValueError as exc:
+                raise ReferentialIntegrityError("Invalid stored transaction") from exc
+            if (edge.edge_id, edge.source, edge.target) != (
+                row.edge_id,
+                row.source,
+                row.target,
+            ) or canonical_json_bytes(edge.model_dump(mode="json")) != row.canonical_bytes:
+                raise ReferentialIntegrityError("Stored transaction does not match its record")
+            edges[row.edge_id] = edge
+    return edges
+
+
 def put_graph_edge(conn: Connection, edge: TraceEdge) -> TraceEdge:
     edge_bytes = canonical_json_bytes(edge.model_dump(mode="json"))
     s_stmt = select(graph_nodes.c.node_id).where(graph_nodes.c.node_id == edge.source)
@@ -298,29 +318,62 @@ def put_case(conn: Connection, case: CaseSnapshot) -> CaseSnapshot:
     return case
 
 
-def put_feedback(conn: Connection, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
-    event_bytes = canonical_json_bytes(event.model_dump(mode="python", by_alias=False))
-    case_stmt = select(cases.c.case_id).where(cases.c.case_id == event.case_id)
-    if conn.execute(case_stmt).scalar_one_or_none() is None:
-        raise CaseNotFound(f"Case '{event.case_id}' not found.")
-
-    stmt = select(case_feedback).where(case_feedback.c.event_id == event.event_id)
-    existing = conn.execute(stmt).first()
-    if existing is not None:
-        if bytes(existing.canonical_bytes) == event_bytes:
-            return event
-        raise FeedbackConflict(
-            f"Feedback event '{event.event_id}' already exists with differing canonical bytes."
-        )
+def advance_snapshot(conn: Connection, case: CaseSnapshot) -> None:
+    """Persist the next snapshot while the caller holds the case write lock."""
+    values = {
+        "payload": case.model_dump(mode="json"),
+        "canonical_bytes": canonical_json_bytes(case.model_dump()),
+    }
     conn.execute(
-        insert(case_feedback).values(
-            event_id=event.event_id,
-            case_id=event.case_id,
-            payload=event.model_dump(mode="json"),
-            canonical_bytes=event_bytes,
+        insert(case_snapshots).values(
+            case_id=case.case_id, snapshot_hash=case.snapshot_hash, **values
         )
     )
-    return event
+    conn.execute(cases.update().where(cases.c.case_id == case.case_id).values(**values))
+
+
+def put_feedback(
+    conn: Connection,
+    event: AnalystFeedbackEvent,
+    *,
+    require_review: bool = False,
+    server_timestamp: bool = False,
+) -> AnalystFeedbackEvent:
+    case_stmt = select(cases.c.payload).where(cases.c.case_id == event.case_id).with_for_update()
+    case_row = conn.execute(case_stmt).first()
+    if case_row is None:
+        raise CaseNotFound(f"Case '{event.case_id}' not found.")
+    stmt = select(case_feedback).where(case_feedback.c.event_id == event.event_id)
+    row = conn.execute(stmt).first()
+    existing = validate_jsonb_payload(AnalystFeedbackEvent, row.payload) if row else None
+    history = select(case_feedback.c.payload).where(case_feedback.c.case_id == event.case_id)
+    result = prepare_feedback(
+        event,
+        validate_jsonb_payload(CaseSnapshot, case_row.payload),
+        existing,
+        (validate_jsonb_payload(AnalystFeedbackEvent, r.payload) for r in conn.execute(history))
+        if require_review and event.adjudication_status.value != "PENDING"
+        else (),
+        require_review=require_review,
+        server_timestamp=server_timestamp,
+    )
+    if existing is not None:
+        return result
+    try:
+        with conn.begin_nested():
+            conn.execute(
+                insert(case_feedback).values(
+                    event_id=result.event_id,
+                    case_id=result.case_id,
+                    payload=result.model_dump(mode="json"),
+                    canonical_bytes=canonical_json_bytes(result.model_dump()),
+                )
+            )
+    except IntegrityError as exc:
+        if conn.execute(stmt).first() is None:
+            raise
+        raise FeedbackConflict("Feedback event ID already exists on another case.") from exc
+    return result
 
 
 class PostgresEvidenceRepository:
@@ -376,15 +429,21 @@ class PostgresGraphRepository:
                 raise ReferentialIntegrityError(f"Node not found: {node_id}")
             return validate_jsonb_payload(TraceNode, row.payload)
 
+    def get_nodes(self, node_ids: set[str]) -> dict[str, TraceNode]:
+        nodes: dict[str, TraceNode] = {}
+        with self._engine.connect() as conn:
+            for chunk in batched(node_ids, 900):
+                stmt = select(graph_nodes.c.payload).where(graph_nodes.c.node_id.in_(chunk))
+                for payload in conn.scalars(stmt):
+                    node = validate_jsonb_payload(TraceNode, payload)
+                    nodes[node.node_id] = node
+        return nodes
+
     def get_edges(self, edge_ids: tuple[str, ...]) -> tuple[TraceEdge, ...]:
         if not edge_ids:
             return ()
         with self._engine.connect() as conn:
-            stmt = select(graph_edges).where(graph_edges.c.edge_id.in_(edge_ids))
-            rows = conn.execute(stmt).all()
-            edges_by_id = {
-                row.edge_id: validate_jsonb_payload(TraceEdge, row.payload) for row in rows
-            }
+            edges_by_id = read_graph_edges(conn, edge_ids)
             missing = [eid for eid in edge_ids if eid not in edges_by_id]
             if missing:
                 raise ReferentialIntegrityError(f"Requested edges not found: {missing}")
@@ -453,9 +512,19 @@ class PostgresCaseRepository:
                 raise CaseNotFound(f"Case '{case_id}' not found.")
             return validate_jsonb_payload(CaseSnapshot, row.payload)
 
-    def append_feedback(self, event: AnalystFeedbackEvent) -> AnalystFeedbackEvent:
+    def append_feedback(
+        self,
+        event: AnalystFeedbackEvent,
+        *,
+        require_review: bool = False,
+        server_timestamp: bool = False,
+    ) -> AnalystFeedbackEvent:
         with self._engine.begin() as conn:
-            return put_feedback(conn, event)
+            if conn.dialect.name == "sqlite":
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            return put_feedback(
+                conn, event, require_review=require_review, server_timestamp=server_timestamp
+            )
 
     def list_cases(self, *, limit: int = 100, offset: int = 0) -> tuple[list[CaseSnapshot], int]:
         if limit < 1:

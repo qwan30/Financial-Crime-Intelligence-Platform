@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import math
 import re
 import uuid
 from collections.abc import Sequence
@@ -80,20 +82,30 @@ _HEX_DIGEST_RE = re.compile(r"\b[0-9a-fA-F]{16,}\b")
 _ALNUM_ID_SEP_RE = re.compile(
     r"\b(?=[A-Za-z0-9_\-:]*[A-Za-z])(?=[A-Za-z0-9_\-:]*\d)[A-Za-z0-9]+(?:[-_:][A-Za-z0-9]+)+\b"
 )
-_CURRENCY_ATTACHED_RE = re.compile(r"\b(USD|VND|EUR|GBP|SGD|JPY|CNY)(\d)", re.IGNORECASE)
+_CURRENCY_CODES = (
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD "
+    "CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL "
+    "GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW "
+    "KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD "
+    "NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE "
+    "SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES "
+    "VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG"
+)
+_CURRENCY = "(?:" + "|".join(_CURRENCY_CODES.split()) + "|(?-i:[A-Z]{3}))"
+_CURRENCY_ATTACHED_RE = re.compile(rf"\b({_CURRENCY})(\d)", re.IGNORECASE)
 _ALNUM_PREFIX_ID_RE = re.compile(r"\b[A-Za-z]+\d+[A-Za-z0-9]*\b")
 _LABELED_ENTITY_ID_RE = re.compile(
     r"\b(?:account|acc|acct|node|entity|case|seed|tx|txn|ev|id|tài\s+khoản)\s*#?\s*\d+\b"
-    r"(?!\s*(?:VND|USD|EUR|GBP|k|m|b|triệu|tỷ)\b)",
+    rf"(?!\s*(?:{_CURRENCY}|k|m|b|triệu|tỷ)\b)",
     re.IGNORECASE,
 )
 _PERCENTAGE_RE = re.compile(r"\b\d+(?:\.\d+)?\s*%")
 _AMOUNT_TOKEN_RE = re.compile(
-    r"(?P<curr_pre>[$₫€£¥]|(?<![A-Za-z0-9_])(?:USD|VND|EUR|GBP|SGD|JPY|CNY)\s+)?"
+    rf"(?P<curr_pre>[$₫€£¥]|(?<![A-Za-z0-9_]){_CURRENCY}\s+)?"
     r"(?<![A-Za-z0-9_.])"
     r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3}){2,}|\d+(?:\.\d+)?)"
     r"(?:\s*(?P<unit>k|m|b|triệu|tỷ)\b)?"
-    r"(?:\s*(?P<curr_post>VND|USD|EUR|GBP|SGD|JPY|CNY|đ|₫)\b)?"
+    rf"(?:\s*(?P<curr_post>{_CURRENCY}|đ|₫)(?!\w))?"
     r"(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
@@ -119,9 +131,9 @@ def _sanitize_for_numeric_extraction(text: str) -> str:
     return cleaned
 
 
-def _extract_numeric_amounts(text: str, *, min_value: float) -> list[float]:
+def _extract_numeric_amounts(text: str, *, min_value: float) -> list[tuple[float, str]]:
     cleaned = _sanitize_for_numeric_extraction(text)
-    amounts: list[float] = []
+    amounts: list[tuple[float, str]] = []
     for match in _AMOUNT_TOKEN_RE.finditer(cleaned):
         raw_num = match.group("num")
         unit_raw = match.group("unit")
@@ -148,8 +160,14 @@ def _extract_numeric_amounts(text: str, *, min_value: float) -> list[float]:
 
         multiplier = _UNIT_MULTIPLIERS[unit_raw.lower()] if unit_raw is not None else 1.0
         value = base_val * multiplier
-        if value >= min_value:
-            amounts.append(value)
+        if value >= min_value or has_currency:
+            raw_currency = (
+                (match.group("curr_pre") or match.group("curr_post") or "").strip().upper()
+            )
+            currency = {"$": "USD", "₫": "VND", "Đ": "VND", "€": "EUR", "£": "GBP", "¥": "JPY"}.get(
+                raw_currency, raw_currency
+            )
+            amounts.append((value, currency))
     return amounts
 
 
@@ -161,20 +179,31 @@ def is_claim_numerically_grounded(
     if not claim_amounts:
         return True
 
-    per_item_amounts = [
-        _extract_numeric_amounts(item.payload_summary, min_value=100.0) for item in cited_items
-    ]
-    evidence_amounts = [val for sublist in per_item_amounts for val in sublist]
-    if not evidence_amounts:
-        return True
-
-    candidate_targets = list(evidence_amounts)
-    if len(cited_items) > 1 and all(len(sub) == 1 for sub in per_item_amounts):
-        candidate_targets.append(sum(sub[0] for sub in per_item_amounts))
-
-    for claim_val in claim_amounts:
+    per_item_amounts = []
+    for item in {item.evidence_id: item for item in cited_items}.values():
+        summary = item.payload_summary
+        if item.generation_method_version == "forensic-canvas-transaction-v1":
+            try:
+                tx = json.loads(summary)
+                summary = f"{tx['flow_amount']} {tx.get('currency') or ''}"
+            except (KeyError, TypeError, ValueError):
+                return False
+        per_item_amounts.append(_extract_numeric_amounts(summary, min_value=100.0))
+    candidates = [pair for sublist in per_item_amounts for pair in sublist]
+    if not candidates:
+        return all(not currency for _, currency in claim_amounts)
+    if (
+        len(per_item_amounts) > 1
+        and all(len(sub) == 1 for sub in per_item_amounts)
+        and len({unit for _, unit in candidates}) == 1
+    ):
+        candidates.append((sum(amount for amount, _ in candidates), candidates[0][1]))
+    for value, currency in claim_amounts:
         if not any(
-            abs(claim_val - ev_val) <= 0.01 * max(abs(ev_val), 1.0) for ev_val in candidate_targets
+            (not currency or currency == unit)
+            and math.isfinite(amount)
+            and abs(value - amount) <= 0.01 * max(abs(amount), 1.0)
+            for amount, unit in candidates
         ):
             return False
     return True
@@ -275,7 +304,13 @@ def investigate_case_workflow(
 
         seen_ids: set[str] = set()
         ordered_evidence: list[EvidenceItem] = []
-        for item in (*pinned_items, *mitigating_items, *supporting_items):
+        context_items = [
+            it
+            for it in all_items
+            if it.polarity in (EvidencePolarity.MISSING, EvidencePolarity.UNKNOWN)
+            and it.generation_method_version in ("synthetic-intake-v1", "alert-bridge-context-v2")
+        ]
+        for item in (*pinned_items, *mitigating_items, *context_items, *supporting_items):
             if item.evidence_id not in seen_ids:
                 seen_ids.add(item.evidence_id)
                 ordered_evidence.append(item)
@@ -370,6 +405,17 @@ def investigate_case_workflow(
             )
         )
 
+    cited = [evidence_by_id[eid] for claim in valid_claims for eid in claim.cited_evidence_ids]
+    if not valid_claims or not is_claim_numerically_grounded(raw_output.summary, cited):
+        return InvestigationHypothesis(
+            hypothesis_id=hypo_id,
+            case_id=case_id,
+            status=HypothesisStatus.AI_INVALID_OUTPUT,
+            summary="AI summary lacks grounded claims",
+            claims=(),
+            generated_at=now,
+            model_version=active_settings.model_name,
+        )
     return InvestigationHypothesis(
         hypothesis_id=hypo_id,
         case_id=case_id,

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 from fincrime.agent.tools import (
     GraphRepository,
+    ReferentialIntegrityError,
     TraceEdge,
     TraceGraphResult,
     TraceNode,
@@ -39,25 +40,23 @@ class CanvasService:
         self._graph = graph
 
     def _resolve_graph_facts(
-        self, snapshot: CaseSnapshot
+        self, snapshot: CaseSnapshot, verified_edges: tuple[TraceEdge, ...] | None = None
     ) -> tuple[
         dict[str, TraceNode], dict[str, TraceEdge], dict[str, list[TraceEdge]], dict[str, int]
     ]:
         seed_entity = snapshot.seed_entity
-        seed_node = self._graph.get_node(seed_entity)
-        case_edges = self._graph.get_edges(snapshot.trace_edge_ids)
-
-        node_map: dict[str, TraceNode] = {seed_entity: seed_node}
-        edge_map: dict[str, TraceEdge] = {}
-
-        for edge in case_edges:
-            edge_map[edge.edge_id] = edge
-            if edge.source not in node_map:
-                node_map[edge.source] = self._graph.get_node(edge.source)
-            if edge.target not in node_map:
-                node_map[edge.target] = self._graph.get_node(edge.target)
-
-        # Build undirected adjacency
+        case_edges = (
+            verified_edges
+            if verified_edges is not None
+            else self._graph.get_edges(snapshot.trace_edge_ids)
+        )
+        if tuple(e.edge_id for e in case_edges) != snapshot.trace_edge_ids:
+            raise ReferentialIntegrityError("Graph does not match the case snapshot")
+        ids = {seed_entity} | {node for e in case_edges for node in (e.source, e.target)}
+        node_map = self._graph.get_nodes(ids)
+        if ids != node_map.keys():
+            raise ReferentialIntegrityError("Case graph references a missing node")
+        edge_map = {e.edge_id: e for e in case_edges}
         adj_raw: dict[str, dict[str, TraceEdge]] = {nid: {} for nid in node_map}
         for edge in case_edges:
             adj_raw[edge.source][edge.edge_id] = edge
@@ -91,9 +90,15 @@ class CanvasService:
 
         return node_map, edge_map, adj, dist
 
-    def initial(self, case_id: str, *, case_snapshot: CaseSnapshot | None = None) -> CanvasTrace:
+    def initial(
+        self,
+        case_id: str,
+        *,
+        case_snapshot: CaseSnapshot | None = None,
+        verified_edges: tuple[TraceEdge, ...] | None = None,
+    ) -> CanvasTrace:
         snapshot = case_snapshot or self._cases.get(case_id)
-        node_map, edge_map, adj, dist = self._resolve_graph_facts(snapshot)
+        node_map, edge_map, adj, dist = self._resolve_graph_facts(snapshot, verified_edges)
 
         seed_entity = snapshot.seed_entity
 

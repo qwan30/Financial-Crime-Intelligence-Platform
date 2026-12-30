@@ -79,7 +79,34 @@ def main() -> int:
     seed_alerts_p.add_argument("--cutoff-tick", type=int, default=100)
     seed_alerts_p.add_argument("--max-rows", type=int, default=15000)
 
+    intake = subparsers.add_parser("import-source-alert")
+    intake.add_argument("--input", type=Path, required=True)
+    intake.add_argument("--database-url", default=default_db_url)
+
     args = parser.parse_args()
+
+    if args.command == "import-source-alert":
+        from pydantic import ValidationError
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from fincrime.agent.tools import ReferentialIntegrityError
+        from fincrime.cases.service import CaseConflict
+        from fincrime.cases.source_alert import SourceAlert, import_alert
+        from fincrime.tracing.models import TraceLabError
+
+        try:
+            alert = SourceAlert.model_validate_json(args.input.read_bytes())
+            receipt = import_alert(alert, args.database_url)
+        except ValidationError as exc:
+            parser.error(
+                str(exc.errors(include_input=False, include_context=False, include_url=False))
+            )
+        except (ValueError, CaseConflict, TraceLabError, ReferentialIntegrityError) as exc:
+            parser.error(str(exc))
+        except (OSError, SQLAlchemyError):
+            parser.error("Unable to read alert or persist case")
+        print(receipt.model_dump_json(indent=2))
+        return 0
 
     if args.command == "resource-profile":
         print(collect_resource_profile(args.workspace).model_dump_json(indent=2))
