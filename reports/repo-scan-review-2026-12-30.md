@@ -288,6 +288,9 @@ original scan commit.
   `NOT_EVALUABLE`, and no independent typology label manifest exists.
 - The rollback and retention runbook defines the operator evidence required for
   artifact activation, immutable audit export and isolated PostgreSQL restore.
+- A local ephemeral PostgreSQL 17 `pg_dump` and `pg_restore` rehearsal passed
+  with matching organization and audit row counts. Off-host retention,
+  encryption and ACL evidence remain outside this local test.
 
 ### Current measured Elliptic cohort
 

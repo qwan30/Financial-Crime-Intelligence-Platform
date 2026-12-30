@@ -21,3 +21,11 @@ target before using this as a production backup exercise.
 
 The automated test uses a temporary fixture and confirms that existing backup
 or restore paths are never overwritten.
+
+On 2026-12-30, a local ephemeral PostgreSQL 17 container also passed a native
+`pg_dump` custom-format and `pg_restore` rehearsal through migrations
+`20260909_01`, `20261230_01` and `20261230_02`. Source and restored counts were
+one organization row and one audit row. The receipt is tracked at
+`reports/postgres-native-restore-drill-2026-12-30.json`. This remains local
+evidence and does not establish production encryption, retention, ACL or
+off-host restore controls.

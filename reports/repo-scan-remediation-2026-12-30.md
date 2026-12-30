@@ -26,6 +26,9 @@ Date: 2026-12-30
 - A rollback and retention runbook now defines artifact approval, audit evidence,
   isolated restore and off-host retention steps. Production execution evidence
   remains external to the repository.
+- A local ephemeral PostgreSQL 17 native dump and restore rehearsal passed with
+  matching organization and audit row counts. The receipt records the scope and
+  remaining production controls.
 
 ## Measured verification
 

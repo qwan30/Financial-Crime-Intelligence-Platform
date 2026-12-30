@@ -36,6 +36,8 @@ active model or database by itself.
 
 - Local backup and restore reconciliation is implemented and tested in
   `fincrime backup-restore-drill`.
+- A local ephemeral PostgreSQL 17 `pg_dump` and `pg_restore` rehearsal passed.
+  Its receipt is `reports/postgres-native-restore-drill-2026-12-30.json`.
 - Local audit immutability and hash-chain tests pass.
 - Off-host retention, encryption, ACL, registry activation and a production
   PostgreSQL restore remain operator evidence gates.

@@ -1,0 +1,22 @@
+{
+  "drill": "postgres_native_backup_restore",
+  "status": "PASS_LOCAL_EPHEMERAL",
+  "source_database": "fincrime",
+  "restore_database": "fincrime_restore",
+  "source_counts": {
+    "case_api_organization": 1,
+    "audit_events": 1
+  },
+  "restore_counts": {
+    "case_api_organization": 1,
+    "audit_events": 1
+  },
+  "dump_sha256": "E4CE801803F3F4D859762DED09E86A397F2F37863E663897A7328D135C44F5FB",
+  "image": "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
+  "migrations": [
+    "20260909_01",
+    "20261230_01",
+    "20261230_02"
+  ],
+  "scope": "local ephemeral container only; production encryption, retention, ACL and off-host evidence remain open"
+}
